@@ -57,11 +57,20 @@ def compress_with_tinify(src, dst, retries=3):
                 raise
 
 
+def get_image_dimensions(path):
+    with Image.open(str(path)) as img:
+        return img.size  # (width, height)
+
+
 def convert_to_webp(src, dst, quality):
     with Image.open(str(src)) as img:
         if img.mode == 'P':
             img = img.convert('RGBA')
-        img.save(str(dst), 'WebP', quality=quality)
+        exif = img.info.get('exif')
+        save_kwargs = {'quality': quality}
+        if exif:
+            save_kwargs['exif'] = exif
+        img.save(str(dst), 'WebP', **save_kwargs)
 
 
 def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
@@ -72,6 +81,7 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
     img_path = Path(img_path)
     try:
         original_size = img_path.stat().st_size
+        width, height = get_image_dimensions(img_path)
     except OSError as e:
         return {'file': img_path.name, 'error': str(e)}
 
@@ -114,6 +124,8 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
 
     return {
         'file': img_path.name,
+        'width': width,
+        'height': height,
         'original_size': original_size,
         'compressed_size': compressed_size,
         'webp_size': webp_size,
@@ -134,6 +146,7 @@ def print_report(results, api_remaining):
         BL, BM, BR = '└', '┴', '┘'
 
         W_FILE = max(len('Archivo'), max(len(r['file']) for r in valid))
+        W_DIM  = max(len('Dimensiones'), max(len(f"{r['width']}x{r['height']}") for r in valid))
         W_ORIG = max(len('Original'), max(len(format_size(r['original_size'])) for r in valid))
         W_COMP = max(len('Comprimido'), max(len(format_size(r['compressed_size'])) for r in valid))
         W_WEBP = max(
@@ -143,12 +156,12 @@ def print_report(results, api_remaining):
         W_SAVE = max(len('Ahorro'), len('100.0%'))
 
         def hline(l, m, r):
-            segs = [H * (W_FILE + 2), H * (W_ORIG + 2), H * (W_COMP + 2),
+            segs = [H * (W_FILE + 2), H * (W_DIM + 2), H * (W_ORIG + 2), H * (W_COMP + 2),
                     H * (W_WEBP + 2), H * (W_SAVE + 2)]
             return l + m.join(segs) + r
 
         print(hline(TL, TM, TR))
-        print(f"{V} {'Archivo':<{W_FILE}} {V} {'Original':>{W_ORIG}} {V} "
+        print(f"{V} {'Archivo':<{W_FILE}} {V} {'Dimensiones':>{W_DIM}} {V} {'Original':>{W_ORIG}} {V} "
               f"{'Comprimido':>{W_COMP}} {V} {'WebP':>{W_WEBP}} {V} {'Ahorro':>{W_SAVE}} {V}")
         print(hline(ML, MM, MR))
 
@@ -161,9 +174,10 @@ def print_report(results, api_remaining):
             total_orig += orig
             total_saved += orig - best
 
+            dim_str  = f"{r['width']}x{r['height']}"
             webp_str = format_size(webp) if webp is not None else '—'
-            pct_str = f"{pct:.1f}%"
-            print(f"{V} {r['file']:<{W_FILE}} {V} {format_size(orig):>{W_ORIG}} {V} "
+            pct_str  = f"{pct:.1f}%"
+            print(f"{V} {r['file']:<{W_FILE}} {V} {dim_str:>{W_DIM}} {V} {format_size(orig):>{W_ORIG}} {V} "
                   f"{format_size(comp):>{W_COMP}} {V} {webp_str:>{W_WEBP}} {V} {pct_str:>{W_SAVE}} {V}")
 
         print(hline(BL, BM, BR))

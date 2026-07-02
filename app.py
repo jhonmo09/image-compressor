@@ -14,7 +14,7 @@ load_dotenv()
 from flask import Flask, render_template, request, jsonify, send_file, abort
 
 import tinify
-from compressor import compress_with_tinify, convert_to_webp, format_size, SUPPORTED_EXTENSIONS
+from compressor import compress_with_tinify, convert_to_webp, get_image_dimensions, format_size, SUPPORTED_EXTENSIONS
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50 MB
@@ -35,6 +35,7 @@ def process_upload(file_storage, session_id, quality, webp_only, no_webp):
     upload_path = session_dir / f'src_{filename}'
     file_storage.save(str(upload_path))
     original_size = upload_path.stat().st_size
+    width, height = get_image_dimensions(upload_path)
 
     compressed_path = session_dir / filename
     webp_path = session_dir / Path(filename).with_suffix('.webp').name
@@ -74,6 +75,9 @@ def process_upload(file_storage, session_id, quality, webp_only, no_webp):
     return {
         'file': filename,
         'session_id': session_id,
+        'width': width,
+        'height': height,
+        'dimensions': f'{width}x{height}',
         'original_size': original_size,
         'compressed_size': compressed_size,
         'webp_size': webp_size,
@@ -137,11 +141,20 @@ def download_zip(session_id):
     if not session_dir.exists():
         abort(404)
 
+    webp_only = request.args.get('webp_only') == '1'
+    no_webp = request.args.get('no_webp') == '1'
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(session_dir.iterdir()):
-            if f.is_file():
-                zf.write(f, f.name)
+            if not f.is_file():
+                continue
+            is_webp = f.suffix.lower() == '.webp'
+            if webp_only and not is_webp:
+                continue
+            if no_webp and is_webp:
+                continue
+            zf.write(f, f.name)
     buf.seek(0)
 
     return send_file(buf, mimetype='application/zip',
