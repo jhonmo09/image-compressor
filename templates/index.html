@@ -40,6 +40,8 @@
     .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
     @media (max-width: 600px) { .settings-grid { grid-template-columns: 1fr; } }
 
+    .field { margin-top: 16px; }
+    .field:first-child { margin-top: 0; }
     .field label { display: block; font-size: 13px; font-weight: 500; color: #636366; margin-bottom: 6px; }
     .field input[type="password"], .field input[type="text"] {
       width: 100%; padding: 10px 12px; border: 1.5px solid #e5e5ea;
@@ -78,6 +80,53 @@
     .toggle.active .toggle-dot { background: #007aff; border-color: #007aff; }
     .toggle.active .toggle-dot::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
 
+    /* Crop & Resize (global) */
+    .geo-toggle-btn {
+      width: 100%; display: flex; align-items: center; gap: 8px;
+      margin-top: 18px; padding: 12px 14px; border: 1.5px solid #e5e5ea; border-radius: 9px;
+      background: #fafafa; cursor: pointer; font-size: 13px; font-weight: 600; color: #3c3c43;
+      text-align: left; transition: border-color .15s;
+    }
+    .geo-toggle-btn:hover { border-color: #c7c7cc; }
+    .geo-toggle-btn .geo-summary { margin-left: auto; font-weight: 500; color: #aeaeb2; font-size: 12px; }
+    .geo-toggle-btn .chevron { width: 14px; height: 14px; flex-shrink: 0; transition: transform .15s; }
+    .geo-toggle-btn.open .chevron { transform: rotate(180deg); }
+
+    .geo-panel { margin-top: 16px; padding-top: 16px; border-top: 1px solid #f2f2f7; }
+    .geo-panel .field { margin-top: 16px; }
+    .geo-panel .field:first-child { margin-top: 0; }
+
+    .dim-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dim-row input[type="number"] {
+      width: 90px; padding: 9px 10px; border: 1.5px solid #e5e5ea; border-radius: 9px;
+      font-size: 14px; outline: none; background: #fafafa;
+    }
+    .dim-row input[type="number"]:focus { border-color: #007aff; background: #fff; }
+    .dim-x { color: #aeaeb2; font-size: 13px; }
+    .lock-btn {
+      width: 34px; height: 34px; border-radius: 8px; border: 1.5px solid #e5e5ea; background: #fafafa;
+      cursor: pointer; font-size: 14px; flex-shrink: 0; transition: all .15s;
+    }
+    .lock-btn.active { border-color: #007aff; background: #e8f0fe; }
+    .dim-row select {
+      padding: 9px 10px; border: 1.5px solid #e5e5ea; border-radius: 9px; font-size: 13px;
+      background: #fafafa; outline: none; color: #3c3c43; flex: 1; min-width: 90px;
+    }
+
+    .aspect-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+    .aspect-presets button {
+      padding: 7px 13px; border-radius: 8px; border: 1.5px solid #e5e5ea; background: #fff;
+      font-size: 13px; font-weight: 500; cursor: pointer; color: #3c3c43; transition: all .15s;
+    }
+    .aspect-presets button.active { border-color: #007aff; background: #f0f6ff; color: #007aff; }
+
+    .field-row { display: flex; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+    .field-row select {
+      padding: 9px 10px; border: 1.5px solid #e5e5ea; border-radius: 9px; font-size: 13px;
+      background: #fafafa; outline: none; min-width: 120px;
+    }
+    .checkbox-field { display: flex; align-items: center; gap: 7px; font-size: 13px; color: #3c3c43; cursor: pointer; padding-bottom: 9px; }
+
     /* Drop zone */
     .drop-zone {
       border: 2px dashed #c7c7cc; border-radius: 12px; padding: 44px 20px;
@@ -95,6 +144,17 @@
       background: #f2f2f7; border-radius: 20px; padding: 5px 10px 5px 12px;
       font-size: 13px; color: #3c3c43;
     }
+    .chip-badge {
+      font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px;
+      padding: 2px 6px; border-radius: 10px; background: #e5e5ea; color: #636366; flex-shrink: 0;
+    }
+    .chip-badge.custom { background: #e8f0fe; color: #007aff; }
+    .chip-edit {
+      width: 18px; height: 18px; border-radius: 50%; background: #e5e5ea; border: none;
+      color: #3c3c43; font-size: 10px; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; flex-shrink: 0; line-height: 1; padding: 0;
+    }
+    .chip-edit:hover { background: #d6d6db; }
     .chip-remove {
       width: 18px; height: 18px; border-radius: 50%; background: #aeaeb2;
       color: white; font-size: 11px; display: flex; align-items: center; justify-content: center;
@@ -137,6 +197,7 @@
     .results-table td { padding: 13px 12px; border-bottom: 1px solid #f2f2f7; vertical-align: middle; }
     .results-table tr:last-child td { border-bottom: none; }
     .results-table .filename { font-weight: 500; }
+    .results-table .dims { color: #636366; font-size: 13px; white-space: nowrap; }
     .saving { font-weight: 700; color: #34c759; }
     .saving.low { color: #ff9500; }
     .error-cell { color: #ff3b30; font-size: 13px; }
@@ -166,6 +227,64 @@
       cursor: pointer; text-decoration: none; transition: background .15s;
     }
     .btn-zip:hover { background: #2db84d; }
+
+    /* Crop/resize modal */
+    .modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex;
+      align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+    }
+    .modal-overlay[hidden] { display: none; }
+    .modal {
+      background: #fff; border-radius: 16px; padding: 22px; width: 560px; max-width: 100%;
+      max-height: 92vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+    }
+    .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .modal-header h3 { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .modal-close {
+      width: 28px; height: 28px; border-radius: 50%; border: none; background: #f2f2f7;
+      font-size: 15px; cursor: pointer; flex-shrink: 0; color: #636366; line-height: 1;
+    }
+    .modal-close:hover { background: #e5e5ea; }
+
+    .cropper-stage {
+      background: #1c1c1e; border-radius: 10px; padding: 10px;
+      display: flex; align-items: center; justify-content: center; min-height: 200px;
+      max-height: 55vh; overflow: hidden;
+    }
+    .cropper-frame { position: relative; display: inline-block; line-height: 0; user-select: none; touch-action: none; }
+    .cropper-frame img { display: block; max-width: 100%; max-height: calc(55vh - 20px); -webkit-user-drag: none; pointer-events: none; }
+    .crop-box {
+      position: absolute; border: 2px solid #fff;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,.55);
+      cursor: move;
+    }
+    .crop-box[hidden] { display: none; }
+    .crop-handle {
+      position: absolute; width: 14px; height: 14px; background: #fff; border: 2px solid #007aff;
+      border-radius: 50%; transform: translate(-50%, -50%);
+    }
+    .crop-handle[data-dir="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+    .crop-handle[data-dir="n"]  { top: 0; left: 50%; cursor: ns-resize; }
+    .crop-handle[data-dir="ne"] { top: 0; left: 100%; cursor: nesw-resize; }
+    .crop-handle[data-dir="e"]  { top: 50%; left: 100%; cursor: ew-resize; }
+    .crop-handle[data-dir="se"] { top: 100%; left: 100%; cursor: nwse-resize; }
+    .crop-handle[data-dir="s"]  { top: 100%; left: 50%; cursor: ns-resize; }
+    .crop-handle[data-dir="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
+    .crop-handle[data-dir="w"]  { top: 50%; left: 0; cursor: ew-resize; }
+
+    .crop-readout { font-size: 12px; color: #aeaeb2; text-align: center; font-variant-numeric: tabular-nums; }
+
+    .modal-footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .btn-secondary {
+      padding: 9px 16px; border-radius: 9px; border: 1.5px solid #e5e5ea; background: #fff;
+      color: #3c3c43; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .15s;
+    }
+    .btn-secondary:hover { border-color: #c7c7cc; background: #fafafa; }
+    .btn-primary {
+      padding: 9px 20px; border-radius: 9px; border: none; background: #007aff; color: #fff;
+      font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s;
+    }
+    .btn-primary:hover { background: #0071eb; }
   </style>
 </head>
 <body>
@@ -202,6 +321,59 @@
         WebP
       </label>
     </div>
+
+    <button type="button" class="geo-toggle-btn" id="geo-section-toggle">
+      <span>Crop &amp; Resize</span>
+      <span class="geo-summary" id="geo-summary">Off</span>
+      <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+
+    <div class="geo-panel" id="geo-panel" hidden>
+      <div class="field">
+        <label>Resize all images</label>
+        <div class="dim-row">
+          <input type="number" id="g-resize-w" placeholder="Width" min="1">
+          <span class="dim-x">×</span>
+          <input type="number" id="g-resize-h" placeholder="Height" min="1">
+          <select id="g-mode">
+            <option value="fit">Fit</option>
+            <option value="cover">Cover</option>
+            <option value="exact">Exact</option>
+          </select>
+        </div>
+        <div class="hint">Leave one blank to keep each image's own aspect ratio.</div>
+      </div>
+
+      <div class="field">
+        <label>Crop aspect</label>
+        <div class="aspect-presets" id="g-aspect-presets">
+          <button type="button" data-ratio="">Free</button>
+          <button type="button" data-ratio="1:1">1:1</button>
+          <button type="button" data-ratio="4:3">4:3</button>
+          <button type="button" data-ratio="16:9">16:9</button>
+          <button type="button" data-ratio="3:2">3:2</button>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Anchor</label>
+          <select id="g-gravity">
+            <option value="center">Center</option>
+            <option value="top">Top</option>
+            <option value="bottom">Bottom</option>
+            <option value="left">Left</option>
+            <option value="right">Right</option>
+          </select>
+        </div>
+        <label class="checkbox-field">
+          <input type="checkbox" id="g-allow-upscale">
+          Allow enlarging past original size
+        </label>
+      </div>
+
+      <div class="hint" style="margin-top: 14px;">Any file can override these from its own ✎ button below.</div>
+    </div>
   </div>
 
   <!-- Upload -->
@@ -210,8 +382,8 @@
     <div class="drop-zone" id="drop-zone">
       <div class="drop-icon">🖼</div>
       <div class="drop-text">Drop images here or click to select</div>
-      <div class="drop-hint">PNG and JPEG &nbsp;·&nbsp; up to 50 MB total</div>
-      <input type="file" id="file-input" accept=".png,.jpg,.jpeg" multiple style="display:none">
+      <div class="drop-hint">PNG, JPEG and WebP &nbsp;·&nbsp; up to 50 MB total</div>
+      <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.webp" multiple style="display:none">
     </div>
     <div class="file-chips" id="file-chips"></div>
   </div>
@@ -235,6 +407,7 @@
       <thead>
         <tr>
           <th>File</th>
+          <th>Size</th>
           <th>Original</th>
           <th>Compressed</th>
           <th>WebP</th>
@@ -249,21 +422,105 @@
 
 </main>
 
+<!-- Per-file crop/resize modal -->
+<div class="modal-overlay" id="crop-modal-overlay" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modal-filename">photo.jpg</h3>
+      <button type="button" class="modal-close" id="modal-close" title="Close">×</button>
+    </div>
+
+    <div class="cropper-stage" id="cropper-stage">
+      <div class="cropper-frame" id="cropper-frame">
+        <img id="cropper-img" alt="">
+        <div class="crop-box" id="crop-box" hidden>
+          <div class="crop-handle" data-dir="nw"></div>
+          <div class="crop-handle" data-dir="n"></div>
+          <div class="crop-handle" data-dir="ne"></div>
+          <div class="crop-handle" data-dir="e"></div>
+          <div class="crop-handle" data-dir="se"></div>
+          <div class="crop-handle" data-dir="s"></div>
+          <div class="crop-handle" data-dir="sw"></div>
+          <div class="crop-handle" data-dir="w"></div>
+        </div>
+      </div>
+    </div>
+    <div class="crop-readout" id="crop-readout"></div>
+
+    <div class="aspect-presets" id="m-aspect-presets">
+      <button type="button" data-ratio="">Free</button>
+      <button type="button" data-ratio="1:1">1:1</button>
+      <button type="button" data-ratio="4:3">4:3</button>
+      <button type="button" data-ratio="16:9">16:9</button>
+      <button type="button" data-ratio="3:2">3:2</button>
+      <button type="button" id="m-aspect-original">Original</button>
+    </div>
+
+    <div class="field">
+      <label>Resize this image</label>
+      <div class="dim-row">
+        <input type="number" id="m-resize-w" placeholder="Width" min="1">
+        <span class="dim-x">×</span>
+        <input type="number" id="m-resize-h" placeholder="Height" min="1">
+        <button type="button" class="lock-btn" id="m-lock" title="Lock aspect ratio">🔗</button>
+        <select id="m-mode">
+          <option value="fit">Fit</option>
+          <option value="cover">Cover</option>
+          <option value="exact">Exact</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="field-row">
+      <div class="field" id="m-gravity-field" hidden>
+        <label>Anchor</label>
+        <select id="m-gravity">
+          <option value="center">Center</option>
+          <option value="top">Top</option>
+          <option value="bottom">Bottom</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </div>
+      <label class="checkbox-field">
+        <input type="checkbox" id="m-allow-upscale">
+        Allow enlarging past original size
+      </label>
+    </div>
+
+    <div class="modal-footer">
+      <button type="button" class="btn-secondary" id="m-clear">Use global</button>
+      <button type="button" class="btn-secondary" id="m-apply-all">Apply to all</button>
+      <div style="flex:1"></div>
+      <button type="button" class="btn-secondary" id="m-cancel">Cancel</button>
+      <button type="button" class="btn-primary" id="m-apply">Apply</button>
+    </div>
+    <div class="hint" style="text-align:right;">"Apply to all" shares the aspect + resize globally — a freeform crop box can't apply to images of a different size.</div>
+  </div>
+</div>
+
 <script>
   const $ = id => document.getElementById(id);
 
-  // Quality slider
+  // ------------------------------------------------------------------
+  // Quality slider / toggles
+  // ------------------------------------------------------------------
   $('quality').addEventListener('input', e => { $('quality-val').textContent = e.target.value; });
 
-  // Toggles
   ['toggle-tinypng', 'toggle-webp'].forEach(id => {
     const label = $(id);
     const cb = label.querySelector('input');
     cb.addEventListener('change', () => label.classList.toggle('active', cb.checked));
   });
 
-  // File selection
+  // ------------------------------------------------------------------
+  // File selection state
+  // ------------------------------------------------------------------
   let files = [];
+  // Parallel to `files`. undefined = use global settings; an object = this
+  // file's own override (crop/resize both null inside it means "no crop or
+  // resize for this file", explicitly opting out of the global setting).
+  let fileGeometry = [];
 
   const dropZone = $('drop-zone');
   const fileInput = $('file-input');
@@ -279,25 +536,36 @@
   fileInput.addEventListener('change', () => addFiles([...fileInput.files]));
 
   function addFiles(newFiles) {
-    const valid = newFiles.filter(f => /\.(png|jpe?g)$/i.test(f.name));
-    const invalid = newFiles.filter(f => !/\.(png|jpe?g)$/i.test(f.name));
-    if (invalid.length) showStatus('error', `Skipped ${invalid.length} unsupported file(s) — only PNG and JPEG accepted`);
+    const valid = newFiles.filter(f => /\.(png|jpe?g|webp)$/i.test(f.name));
+    const invalid = newFiles.filter(f => !/\.(png|jpe?g|webp)$/i.test(f.name));
+    if (invalid.length) showStatus('error', `Skipped ${invalid.length} unsupported file(s) — only PNG, JPEG and WebP accepted`);
     files = [...files, ...valid];
+    fileGeometry = [...fileGeometry, ...valid.map(() => undefined)];
     renderChips();
   }
 
   function renderChips() {
-    $('file-chips').innerHTML = files.map((f, i) =>
-      `<span class="chip">
-        ${f.name}
+    $('file-chips').innerHTML = files.map((f, i) => {
+      const override = fileGeometry[i];
+      let badge = '';
+      if (override !== undefined) badge = `<span class="chip-badge custom">custom</span>`;
+      else if (globalHasGeometry()) badge = `<span class="chip-badge">global</span>`;
+      return `<span class="chip">
+        <span class="chip-name">${esc(f.name)}</span>
+        ${badge}
+        <button type="button" class="chip-edit" onclick="openCropModal(${i})" title="Crop / resize">✎</button>
         <button class="chip-remove" onclick="removeFile(${i})" title="Remove">×</button>
-      </span>`
-    ).join('');
+      </span>`;
+    }).join('');
     dropZone.classList.toggle('has-files', files.length > 0);
     $('compress-btn').disabled = files.length === 0;
   }
 
-  window.removeFile = i => { files.splice(i, 1); renderChips(); };
+  window.removeFile = i => {
+    files.splice(i, 1);
+    fileGeometry.splice(i, 1);
+    renderChips();
+  };
 
   // Status helpers
   function showStatus(type, msg) {
@@ -308,13 +576,437 @@
   }
   function clearStatus() { $('status-bar').className = 'status-bar'; }
 
+  // ------------------------------------------------------------------
+  // Global crop/resize settings
+  // ------------------------------------------------------------------
+  let globalGeometry = { crop: null, resize: null, mode: 'fit', gravity: 'center', allow_upscale: false };
+
+  function globalHasGeometry() {
+    return !!(globalGeometry.crop || (globalGeometry.resize && (globalGeometry.resize.w || globalGeometry.resize.h)));
+  }
+
+  function ratioFromSpec(spec) {
+    const [a, b] = spec.split(':').map(Number);
+    return a / b;
+  }
+
+  function updateGeoSummary() {
+    const parts = [];
+    if (globalGeometry.resize && (globalGeometry.resize.w || globalGeometry.resize.h)) {
+      parts.push(`Resize ${globalGeometry.resize.w || '—'}×${globalGeometry.resize.h || '—'}`);
+    }
+    if (globalGeometry.crop) parts.push(`Crop ${globalGeometry.crop}`);
+    $('geo-summary').textContent = parts.length ? parts.join(' · ') : 'Off';
+  }
+
+  function syncGlobalAspectButtons() {
+    document.querySelectorAll('#g-aspect-presets button[data-ratio]').forEach(btn => {
+      btn.classList.toggle('active', (btn.dataset.ratio || null) === globalGeometry.crop);
+    });
+  }
+
+  $('geo-section-toggle').addEventListener('click', () => {
+    const panel = $('geo-panel');
+    panel.hidden = !panel.hidden;
+    $('geo-section-toggle').classList.toggle('open', !panel.hidden);
+  });
+
+  document.querySelectorAll('#g-aspect-presets button[data-ratio]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      globalGeometry.crop = btn.dataset.ratio || null;
+      syncGlobalAspectButtons();
+      updateGeoSummary();
+      renderChips();
+    });
+  });
+
+  function readGlobalDims() {
+    globalGeometry.resize = {
+      w: $('g-resize-w').value ? parseInt($('g-resize-w').value, 10) : null,
+      h: $('g-resize-h').value ? parseInt($('g-resize-h').value, 10) : null,
+    };
+    if (!globalGeometry.resize.w && !globalGeometry.resize.h) globalGeometry.resize = null;
+    updateGeoSummary();
+    renderChips();
+  }
+  $('g-resize-w').addEventListener('input', readGlobalDims);
+  $('g-resize-h').addEventListener('input', readGlobalDims);
+  $('g-mode').addEventListener('change', () => { globalGeometry.mode = $('g-mode').value; });
+  $('g-gravity').addEventListener('change', () => { globalGeometry.gravity = $('g-gravity').value; });
+  $('g-allow-upscale').addEventListener('change', () => { globalGeometry.allow_upscale = $('g-allow-upscale').checked; });
+
+  function syncGlobalUIFromState() {
+    $('g-resize-w').value = globalGeometry.resize?.w ?? '';
+    $('g-resize-h').value = globalGeometry.resize?.h ?? '';
+    $('g-mode').value = globalGeometry.mode;
+    $('g-gravity').value = globalGeometry.gravity;
+    $('g-allow-upscale').checked = globalGeometry.allow_upscale;
+    syncGlobalAspectButtons();
+    updateGeoSummary();
+    $('geo-panel').hidden = false;
+    $('geo-section-toggle').classList.add('open');
+  }
+
+  // ------------------------------------------------------------------
+  // Per-file crop/resize modal
+  // ------------------------------------------------------------------
+  let modalState = null; // { idx, objectUrl, naturalW, naturalH, scale, box, aspectRatio }
+  let mLockOn = false;
+
+  function boxForAspect(naturalW, naturalH, ratio, gravity) {
+    let w, h;
+    if (naturalW / naturalH > ratio) { h = naturalH; w = Math.round(h * ratio); }
+    else { w = naturalW; h = Math.round(w / ratio); }
+    w = Math.max(1, Math.min(w, naturalW));
+    h = Math.max(1, Math.min(h, naturalH));
+
+    let x;
+    if (gravity === 'left') x = 0;
+    else if (gravity === 'right') x = naturalW - w;
+    else x = Math.floor((naturalW - w) / 2);
+
+    let y;
+    if (gravity === 'top') y = 0;
+    else if (gravity === 'bottom') y = naturalH - h;
+    else y = Math.floor((naturalH - h) / 2);
+
+    return { x, y, w, h };
+  }
+
+  function defaultBox() {
+    const w = Math.round(modalState.naturalW * 0.8);
+    const h = Math.round(modalState.naturalH * 0.8);
+    return { x: Math.round((modalState.naturalW - w) / 2), y: Math.round((modalState.naturalH - h) / 2), w, h };
+  }
+
+  window.openCropModal = function (idx) {
+    const file = files[idx];
+    const existing = fileGeometry[idx];
+    const src = existing !== undefined ? existing : globalGeometry;
+
+    const objectUrl = URL.createObjectURL(file);
+    const img = $('cropper-img');
+
+    modalState = {
+      idx, objectUrl,
+      naturalW: 0, naturalH: 0, scale: 1,
+      box: null, aspectRatio: null,
+      pendingCropSpec: src.crop,
+      gravityHint: src.gravity || 'center',
+    };
+    mLockOn = false;
+    $('m-lock').classList.remove('active');
+
+    img.onload = () => {
+      modalState.naturalW = img.naturalWidth;
+      modalState.naturalH = img.naturalHeight;
+      modalState.scale = img.clientWidth / img.naturalWidth;
+
+      const spec = modalState.pendingCropSpec;
+      if (typeof spec === 'string' && spec) {
+        const ratio = ratioFromSpec(spec);
+        modalState.aspectRatio = ratio;
+        modalState.box = boxForAspect(modalState.naturalW, modalState.naturalH, ratio, modalState.gravityHint);
+      } else if (spec && typeof spec === 'object') {
+        modalState.box = { ...spec };
+        modalState.aspectRatio = null;
+      } else {
+        modalState.box = null;
+        modalState.aspectRatio = null;
+      }
+
+      renderCropBox();
+      syncModalAspectButtons();
+    };
+    img.src = objectUrl;
+
+    $('modal-filename').textContent = file.name;
+    $('m-resize-w').value = src.resize?.w ?? '';
+    $('m-resize-h').value = src.resize?.h ?? '';
+    $('m-mode').value = src.mode || 'fit';
+    $('m-gravity').value = src.gravity || 'center';
+    $('m-allow-upscale').checked = !!src.allow_upscale;
+    updateGravityFieldVisibility();
+
+    $('crop-modal-overlay').hidden = false;
+  };
+
+  function closeCropModal() {
+    $('crop-modal-overlay').hidden = true;
+    if (modalState?.objectUrl) URL.revokeObjectURL(modalState.objectUrl);
+    modalState = null;
+    $('cropper-img').src = '';
+    $('crop-box').hidden = true;
+  }
+
+  $('modal-close').addEventListener('click', closeCropModal);
+  $('m-cancel').addEventListener('click', closeCropModal);
+  $('crop-modal-overlay').addEventListener('click', e => {
+    if (e.target.id === 'crop-modal-overlay') closeCropModal();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && modalState) closeCropModal();
+  });
+  window.addEventListener('resize', () => {
+    const img = $('cropper-img');
+    if (modalState && img.naturalWidth) {
+      modalState.scale = img.clientWidth / modalState.naturalW;
+      renderCropBox();
+    }
+  });
+
+  function renderCropBox() {
+    const boxEl = $('crop-box');
+    if (!modalState.box) {
+      boxEl.hidden = true;
+      updateReadout();
+      return;
+    }
+    const { x, y, w, h } = modalState.box;
+    const s = modalState.scale;
+    boxEl.style.left = `${x * s}px`;
+    boxEl.style.top = `${y * s}px`;
+    boxEl.style.width = `${w * s}px`;
+    boxEl.style.height = `${h * s}px`;
+    boxEl.hidden = false;
+    boxEl.querySelectorAll('.crop-handle').forEach(h2 => {
+      const isCorner = h2.dataset.dir.length === 2;
+      h2.style.display = (!isCorner && modalState.aspectRatio) ? 'none' : '';
+    });
+    updateReadout();
+  }
+
+  function updateReadout() {
+    const el = $('crop-readout');
+    if (!modalState.naturalW) { el.textContent = ''; return; }
+    if (!modalState.box) {
+      el.textContent = `No crop · original ${modalState.naturalW}×${modalState.naturalH}`;
+      return;
+    }
+    const { x, y, w, h } = modalState.box;
+    el.textContent = `${Math.round(x)}, ${Math.round(y)} — ${Math.round(w)}×${Math.round(h)} px (of ${modalState.naturalW}×${modalState.naturalH})`;
+  }
+
+  function stageToNatural(px) { return px / modalState.scale; }
+
+  function resizeBox(dir, start, dx, dy) {
+    const minSize = 10;
+
+    if (modalState.aspectRatio) {
+      // Aspect-locked resize only runs from a corner handle (edge handles
+      // are hidden while locked), so the corner diagonally opposite the one
+      // being dragged is the anchor that must never move.
+      const ratio = modalState.aspectRatio;
+      const anchorX = dir.includes('w') ? start.x + start.w : start.x;
+      const anchorY = dir.includes('n') ? start.y + start.h : start.y;
+
+      let newW = dir.includes('e') ? start.w + dx : start.w - dx;
+      newW = Math.max(minSize, newW);
+      if (dir.includes('e')) newW = Math.min(newW, modalState.naturalW - anchorX);
+      if (dir.includes('w')) newW = Math.min(newW, anchorX);
+      newW = Math.max(minSize, newW);
+
+      let newH = newW / ratio;
+      if (dir.includes('s')) newH = Math.min(newH, modalState.naturalH - anchorY);
+      if (dir.includes('n')) newH = Math.min(newH, anchorY);
+      newH = Math.max(minSize, newH);
+      newW = newH * ratio; // re-derive width so the ratio stays exact after the height clamp
+
+      const x = dir.includes('w') ? anchorX - newW : anchorX;
+      const y = dir.includes('n') ? anchorY - newH : anchorY;
+      modalState.box = { x, y, w: newW, h: newH };
+    } else {
+      // Freeform resize: clamp growth against the edge being dragged only,
+      // so the box stops at the image boundary instead of relocating.
+      let { x, y, w, h } = start;
+      if (dir.includes('n')) { y = start.y + dy; h = start.h - dy; }
+      if (dir.includes('s')) { h = start.h + dy; }
+      if (dir.includes('w')) { x = start.x + dx; w = start.w - dx; }
+      if (dir.includes('e')) { w = start.w + dx; }
+
+      if (dir.includes('n') && y < 0) { h += y; y = 0; }
+      if (dir.includes('s') && y + h > modalState.naturalH) { h = modalState.naturalH - y; }
+      if (dir.includes('w') && x < 0) { w += x; x = 0; }
+      if (dir.includes('e') && x + w > modalState.naturalW) { w = modalState.naturalW - x; }
+
+      modalState.box = { x, y, w: Math.max(minSize, w), h: Math.max(minSize, h) };
+    }
+
+    renderCropBox();
+  }
+
+  function onHandlePointerDown(e, dir) {
+    e.preventDefault();
+    e.stopPropagation();
+    const start = { x: e.clientX, y: e.clientY, box: { ...modalState.box } };
+    const move = ev => {
+      const dx = stageToNatural(ev.clientX - start.x);
+      const dy = stageToNatural(ev.clientY - start.y);
+      resizeBox(dir, start.box, dx, dy);
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  }
+
+  function onBoxPointerDown(e) {
+    if (e.target.classList.contains('crop-handle')) return;
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, box: { ...modalState.box } };
+    const move = ev => {
+      const dx = stageToNatural(ev.clientX - start.x);
+      const dy = stageToNatural(ev.clientY - start.y);
+      const x = Math.max(0, Math.min(start.box.x + dx, modalState.naturalW - start.box.w));
+      const y = Math.max(0, Math.min(start.box.y + dy, modalState.naturalH - start.box.h));
+      modalState.box = { ...start.box, x, y };
+      renderCropBox();
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+  }
+
+  $('crop-box').querySelectorAll('.crop-handle').forEach(h => {
+    h.addEventListener('pointerdown', e => onHandlePointerDown(e, h.dataset.dir));
+  });
+  $('crop-box').addEventListener('pointerdown', onBoxPointerDown);
+
+  function syncModalAspectButtons() {
+    document.querySelectorAll('#m-aspect-presets button[data-ratio]').forEach(btn => {
+      const spec = btn.dataset.ratio;
+      const active = spec === ''
+        ? (modalState.aspectRatio === null && modalState.box !== null)
+        : Math.abs(ratioFromSpec(spec) - (modalState.aspectRatio || 0)) < 1e-6;
+      btn.classList.toggle('active', active);
+    });
+    $('m-aspect-original').classList.toggle('active', modalState.box === null);
+  }
+
+  document.querySelectorAll('#m-aspect-presets button[data-ratio]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const spec = btn.dataset.ratio;
+      if (spec === '') {
+        modalState.aspectRatio = null;
+        if (!modalState.box) modalState.box = defaultBox();
+      } else {
+        const ratio = ratioFromSpec(spec);
+        modalState.aspectRatio = ratio;
+        modalState.box = boxForAspect(modalState.naturalW, modalState.naturalH, ratio, $('m-gravity').value);
+      }
+      syncModalAspectButtons();
+      renderCropBox();
+    });
+  });
+  $('m-aspect-original').addEventListener('click', () => {
+    modalState.aspectRatio = null;
+    modalState.box = null;
+    syncModalAspectButtons();
+    renderCropBox();
+  });
+
+  function currentModalAspect() {
+    if (modalState.box) return modalState.box.w / modalState.box.h;
+    return modalState.naturalW / modalState.naturalH;
+  }
+
+  $('m-lock').addEventListener('click', () => {
+    mLockOn = !mLockOn;
+    $('m-lock').classList.toggle('active', mLockOn);
+  });
+  $('m-resize-w').addEventListener('input', () => {
+    if (mLockOn && $('m-resize-w').value) {
+      $('m-resize-h').value = Math.round(parseInt($('m-resize-w').value, 10) / currentModalAspect());
+    }
+  });
+  $('m-resize-h').addEventListener('input', () => {
+    if (mLockOn && $('m-resize-h').value) {
+      $('m-resize-w').value = Math.round(parseInt($('m-resize-h').value, 10) * currentModalAspect());
+    }
+  });
+
+  function updateGravityFieldVisibility() {
+    $('m-gravity-field').hidden = $('m-mode').value !== 'cover';
+  }
+  $('m-mode').addEventListener('change', updateGravityFieldVisibility);
+
+  function readModalOverride() {
+    const w = $('m-resize-w').value ? parseInt($('m-resize-w').value, 10) : null;
+    const h = $('m-resize-h').value ? parseInt($('m-resize-h').value, 10) : null;
+    return {
+      crop: modalState.box ? {
+        x: Math.round(modalState.box.x), y: Math.round(modalState.box.y),
+        w: Math.round(modalState.box.w), h: Math.round(modalState.box.h),
+      } : null,
+      resize: (w || h) ? { w, h } : null,
+      mode: $('m-mode').value,
+      gravity: $('m-gravity').value,
+      allow_upscale: $('m-allow-upscale').checked,
+    };
+  }
+
+  $('m-apply').addEventListener('click', () => {
+    fileGeometry[modalState.idx] = readModalOverride();
+    closeCropModal();
+    renderChips();
+  });
+
+  $('m-clear').addEventListener('click', () => {
+    fileGeometry[modalState.idx] = undefined;
+    closeCropModal();
+    renderChips();
+  });
+
+  $('m-apply-all').addEventListener('click', () => {
+    const override = readModalOverride();
+    // Global crop is aspect-only (images in the batch can differ in size),
+    // so a freeform pixel box only carries over if it matches a known preset.
+    let cropStr = null;
+    if (modalState.aspectRatio) {
+      const active = document.querySelector('#m-aspect-presets button[data-ratio].active');
+      cropStr = active ? active.dataset.ratio : null;
+    }
+    globalGeometry = {
+      crop: cropStr || null,
+      resize: override.resize,
+      mode: override.mode,
+      gravity: override.gravity,
+      allow_upscale: override.allow_upscale,
+    };
+    fileGeometry = files.map(() => undefined);
+    syncGlobalUIFromState();
+    closeCropModal();
+    renderChips();
+  });
+
+  // ------------------------------------------------------------------
   // Compress
+  // ------------------------------------------------------------------
+  function buildGeometryField() {
+    const globalPayload = globalHasGeometry() ? { ...globalGeometry } : null;
+
+    const filesPayload = {};
+    let anyOverride = false;
+    fileGeometry.forEach((g, i) => {
+      if (g !== undefined) { filesPayload[i] = g; anyOverride = true; }
+    });
+
+    if (!globalPayload && !anyOverride) return null;
+    return JSON.stringify({ global: globalPayload, files: filesPayload });
+  }
+
   $('compress-btn').addEventListener('click', async () => {
     if (!files.length) return;
 
     const webpOnly = !$('use-tinypng').checked;
     const noWebp   = !$('use-webp').checked;
     const quality  = $('quality').value;
+    const geometryField = buildGeometryField();
 
     showStatus('loading', `Compressing ${files.length} image${files.length > 1 ? 's' : ''}…`);
     $('compress-btn').disabled = true;
@@ -324,6 +1016,7 @@
     form.append('webp_only', webpOnly ? '1' : '0');
     form.append('no_webp', noWebp ? '1' : '0');
     form.append('quality', quality);
+    if (geometryField) form.append('geometry', geometryField);
     files.forEach(f => form.append('images', f));
 
     try {
@@ -349,11 +1042,12 @@
   function renderResults(results, apiRemaining, webpOnly, noWebp) {
     const showCompressed = !webpOnly;
     const showWebp       = !noWebp;
-    const totalCols      = 4 + (showCompressed ? 1 : 0) + (showWebp ? 1 : 0);
+    const totalCols      = 5 + (showCompressed ? 1 : 0) + (showWebp ? 1 : 0);
 
     // Update header to match visible columns
     document.querySelector('.results-table thead tr').innerHTML = `
       <th>File</th>
+      <th>Size</th>
       <th>Original</th>
       ${showCompressed ? '<th>Compressed</th>' : ''}
       ${showWebp       ? '<th>WebP</th>'        : ''}
@@ -375,6 +1069,9 @@
       totalSaved += r.original_size - best;
 
       const savingClass = r.saving_pct >= 30 ? 'saving' : 'saving low';
+      const sizeStr = (r.out_dimensions && r.dimensions && r.out_dimensions !== r.dimensions)
+        ? `${r.dimensions} → ${r.out_dimensions}`
+        : (r.dimensions || '—');
 
       const dlComp = showCompressed
         ? `<a class="dl-btn" href="/download/${r.session_id}/${encodeURIComponent(r.download_compressed)}" download>${ext(r.file)}</a>`
@@ -385,6 +1082,7 @@
 
       return `<tr>
         <td class="filename">${esc(r.file)}</td>
+        <td class="dims">${sizeStr}</td>
         <td>${r.original_fmt}</td>
         ${showCompressed ? `<td>${r.compressed_fmt}</td>`   : ''}
         ${showWebp       ? `<td>${r.webp_fmt || '—'}</td>`  : ''}
@@ -421,6 +1119,10 @@
   function ext(filename) {
     return (filename.split('.').pop() || 'file').toUpperCase();
   }
+
+  // Init
+  updateGeoSummary();
+  syncGlobalAspectButtons();
 </script>
 </body>
 </html>
