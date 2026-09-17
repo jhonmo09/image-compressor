@@ -424,15 +424,15 @@ def print_report(results, api_remaining):
         ML, MM, MR = '├', '┼', '┤'
         BL, BM, BR = '└', '┴', '┘'
 
-        W_FILE = max(len('Archivo'), max(len(r['file']) for r in valid))
-        W_DIM  = max(len('Dimensiones'), max(len(_dim_str(r)) for r in valid))
+        W_FILE = max(len('File'), max(len(r['file']) for r in valid))
+        W_DIM  = max(len('Dimensions'), max(len(_dim_str(r)) for r in valid))
         W_ORIG = max(len('Original'), max(len(format_size(r['original_size'])) for r in valid))
-        W_COMP = max(len('Comprimido'), max(len(format_size(r['compressed_size'])) for r in valid))
+        W_COMP = max(len('Compressed'), max(len(format_size(r['compressed_size'])) for r in valid))
         W_WEBP = max(
             len('WebP'),
             max(len(format_size(r['webp_size'])) if r.get('webp_size') else 1 for r in valid),
         )
-        W_SAVE = max(len('Ahorro'), len('100.0%'))
+        W_SAVE = max(len('Savings'), len('100.0%'))
 
         def hline(l, m, r):
             segs = [H * (W_FILE + 2), H * (W_DIM + 2), H * (W_ORIG + 2), H * (W_COMP + 2),
@@ -440,8 +440,8 @@ def print_report(results, api_remaining):
             return l + m.join(segs) + r
 
         print(hline(TL, TM, TR))
-        print(f"{V} {'Archivo':<{W_FILE}} {V} {'Dimensiones':>{W_DIM}} {V} {'Original':>{W_ORIG}} {V} "
-              f"{'Comprimido':>{W_COMP}} {V} {'WebP':>{W_WEBP}} {V} {'Ahorro':>{W_SAVE}} {V}")
+        print(f"{V} {'File':<{W_FILE}} {V} {'Dimensions':>{W_DIM}} {V} {'Original':>{W_ORIG}} {V} "
+              f"{'Compressed':>{W_COMP}} {V} {'WebP':>{W_WEBP}} {V} {'Savings':>{W_SAVE}} {V}")
         print(hline(ML, MM, MR))
 
         for r in valid:
@@ -466,14 +466,14 @@ def print_report(results, api_remaining):
         return
 
     if errors:
-        print("\nErrores:")
+        print("\nErrors:")
         for r in errors:
             print(f"  ✗ {r['file']}: {r['error']}")
 
     saved_mb = total_saved / (1024 * 1024)
-    msg = f"\nTotal ahorrado: {saved_mb:.2f} MB"
+    msg = f"\nTotal saved: {saved_mb:.2f} MB"
     if api_remaining is not None:
-        msg += f" | Compresiones restantes en API: {api_remaining}/500"
+        msg += f" | API compressions remaining: {api_remaining}/500"
     print(msg)
 
 

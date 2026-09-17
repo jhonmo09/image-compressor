@@ -141,33 +141,33 @@ Processing 2 image(s)...
   ✓ banner.png
   ✓ product.jpg
 
-┌─────────────┬────────────────────┬──────────┬────────────┬────────┬────────┐
-│ Archivo     │        Dimensiones │ Original │ Comprimido │   WebP │ Ahorro │
-├─────────────┼────────────────────┼──────────┼────────────┼────────┼────────┤
-│ banner.png  │ 1600x900 → 800x450 │   1.2 MB │     420 KB │ 310 KB │  75.2% │
-│ product.jpg │            800x600 │   800 KB │     310 KB │ 240 KB │  70.0% │
-└─────────────┴────────────────────┴──────────┴────────────┴────────┴────────┘
+┌─────────────┬────────────────────┬──────────┬────────────┬────────┬─────────┐
+│ File        │         Dimensions │ Original │ Compressed │   WebP │ Savings │
+├─────────────┼────────────────────┼──────────┼────────────┼────────┼─────────┤
+│ banner.png  │ 1600x900 → 800x450 │   1.2 MB │     420 KB │ 310 KB │   75.2% │
+│ product.jpg │            800x600 │   800 KB │     310 KB │ 240 KB │   70.0% │
+└─────────────┴────────────────────┴──────────┴────────────┴────────┴─────────┘
 
-Total ahorrado: 1.03 MB | Compresiones restantes en API: 498/500
+Total saved: 1.03 MB | API compressions remaining: 498/500
 ```
 
-The "Dimensiones" column shows `before → after` only when `--crop`/`--resize` changed the image size.
+The "Dimensions" column shows `before → after` only when `--crop`/`--resize` changed the image size.
 
 Savings are calculated against the original size using the smallest output (WebP when generated, otherwise compressed) — a resize's byte savings count toward the total too.
 
-**Note on WebP inputs:** if a source file is already `.webp`, TinyPNG's compression *is* the final WebP output — there's no separate Pillow conversion pass, so the "Comprimido" and "WebP" columns report the same file/size.
+**Note on WebP inputs:** if a source file is already `.webp`, TinyPNG's compression *is* the final WebP output — there's no separate Pillow conversion pass, so the "Compressed" and "WebP" columns report the same file/size.
 
 ## Output File Naming
 
-Given `foto.png` with `--output ./output/`:
+Given `photo.png` with `--output ./output/`:
 
-- Compressed: `./output/foto.png`
-- WebP: `./output/foto.webp`
+- Compressed: `./output/photo.png`
+- WebP: `./output/photo.webp`
 
 With `--in-place`:
 
-- Compressed: `foto.png` (replaces original)
-- WebP: `foto.webp` (same directory)
+- Compressed: `photo.png` (replaces original)
+- WebP: `photo.webp` (same directory)
 
 ## Error Handling
 

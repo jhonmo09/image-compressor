@@ -108,13 +108,13 @@ At the end, print a summary table with:
 Expected output example:
 
 ```
-┌─────────────┬────────────────────┬──────────┬────────────┬────────┬────────┐
-│ Archivo     │        Dimensiones │ Original │ Comprimido │   WebP │ Ahorro │
-├─────────────┼────────────────────┼──────────┼────────────┼────────┼────────┤
-│ banner.png  │ 1600x900 → 800x450 │   1.2 MB │     420 KB │ 310 KB │  75.2% │
-│ product.jpg │            800x600 │   800 KB │     310 KB │ 240 KB │  70.0% │
-└─────────────┴────────────────────┴──────────┴────────────┴────────┴────────┘
-Total ahorrado: 1.03 MB | Compresiones restantes en API: 487/500
+┌─────────────┬────────────────────┬──────────┬────────────┬────────┬─────────┐
+│ File        │         Dimensions │ Original │ Compressed │   WebP │ Savings │
+├─────────────┼────────────────────┼──────────┼────────────┼────────┼─────────┤
+│ banner.png  │ 1600x900 → 800x450 │   1.2 MB │     420 KB │ 310 KB │   75.2% │
+│ product.jpg │            800x600 │   800 KB │     310 KB │ 240 KB │   70.0% │
+└─────────────┴────────────────────┴──────────┴────────────┴────────┴─────────┘
+Total saved: 1.03 MB | API compressions remaining: 487/500
 ```
 
 ### 6. CLI interface
