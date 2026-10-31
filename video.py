@@ -6,11 +6,16 @@ planning and reporting live in compressor.py.
 
 import json
 import shutil
+import tempfile
 import subprocess
 
 VIDEO_EXTENSIONS = {'.mp4', '.m4v', '.mov', '.webm', '.mkv'}
 
 DEFAULT_CRF = 26
+# x264 presets offered for the MP4: slower ones spend more encode time to
+# reach the same quality in fewer bytes. VP9 keeps its own fixed settings.
+PRESETS = ('slow', 'slower', 'veryslow')
+DEFAULT_PRESET = 'slow'
 # VP9's CRF scale (0-63) runs higher than x264's (0-51) for similar visual
 # quality: Google's VP9 guidance puts ~31 roughly where x264 sits at 23.
 VP9_CRF_OFFSET = 8
@@ -94,19 +99,26 @@ def build_filter(steps, width, height):
     filters = []
     w, h = width, height
     for op, args in steps:
+        # Skip steps that leave the frame as-is (e.g. a resize capped at the
+        # source size), so an effectively untouched video stays untouched.
         if op == 'crop':
+            if args == (0, 0, w, h):
+                continue
             x, y, w, h = args
             filters.append(f'crop={w}:{h}:{x}:{y}')
         else:
+            if args == (w, h):
+                continue
             w, h = args
             filters.append(f'scale={w}:{h}:flags=lanczos')
 
+    changed_geometry = bool(filters)
     even_w, even_h = w - w % 2, h - h % 2
     if even_w < 2 or even_h < 2:
         raise VideoError(f'Output size {w}x{h} is too small to encode')
     if (even_w, even_h) != (w, h):
         filters.append(f'crop={even_w}:{even_h}:0:0')
-    if steps:
+    if changed_geometry:
         # 'exact' resizes change the aspect; force square pixels so players
         # show the stored size instead of stretching it back.
         filters.append('setsar=1')
@@ -114,21 +126,23 @@ def build_filter(steps, width, height):
     return (','.join(filters) or None), (even_w, even_h)
 
 
-def encode(src, dst, fmt, crf, vf=None, strip_audio=False):
+def encode(src, dst, fmt, crf, vf=None, strip_audio=False, on_progress=None, preset=DEFAULT_PRESET):
     """Encode src to dst as 'mp4' (H.264 + AAC) or 'webm' (VP9 + Opus).
 
     dst's suffix must match fmt, since ffmpeg picks the container from it.
-    Raises VideoError with ffmpeg's last error line on failure.
+    `preset` is the x264 preset and only applies to 'mp4'. on_progress, if
+    given, is called with the seconds of output encoded so far. Raises
+    VideoError with ffmpeg's last error line on failure.
     """
     cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
-           '-i', str(src), '-map', '0:v:0']
+           '-progress', 'pipe:1', '-nostats', '-i', str(src), '-map', '0:v:0']
     if not strip_audio:
         cmd += ['-map', '0:a:0?']  # trailing '?': fine if there's no audio
     if vf:
         cmd += ['-vf', vf]
 
     if fmt == 'mp4':
-        cmd += ['-c:v', 'libx264', '-preset', 'slow', '-crf', str(crf),
+        cmd += ['-c:v', 'libx264', '-preset', preset, '-crf', str(crf),
                 '-pix_fmt', 'yuv420p', '-movflags', '+faststart']
         audio = ['-c:a', 'aac', '-b:a', '128k']
     else:
@@ -139,6 +153,37 @@ def encode(src, dst, fmt, crf, vf=None, strip_audio=False):
     cmd += ['-an'] if strip_audio else audio
     cmd.append(str(dst))
 
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise VideoError(_last_line(proc.stderr) or f'ffmpeg exited with code {proc.returncode}')
+    _run_ffmpeg(cmd, on_progress)
+
+
+def extract_poster(src, dst, vf=None, duration=None):
+    """Write one frame of src to dst as a JPEG, through the same -vf as the video.
+
+    Uses the frame at 1s, or the first one for clips shorter than that.
+    `duration` saves a probe when the caller already knows it.
+    """
+    if duration is None:
+        duration = probe(src)['duration']
+    seek = '1' if duration >= 1 else '0'
+    cmd = ['ffmpeg', '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+           '-progress', 'pipe:1', '-nostats', '-ss', seek, '-i', str(src), '-frames:v', '1']
+    if vf:
+        cmd += ['-vf', vf]
+    cmd += ['-q:v', '2', str(dst)]
+    _run_ffmpeg(cmd)
+
+
+def _run_ffmpeg(cmd, on_progress=None):
+    # stderr goes to a temp file rather than a pipe so a chatty ffmpeg can't
+    # fill the pipe buffer and deadlock while we're reading progress on stdout.
+    with tempfile.TemporaryFile(mode='w+') as errors:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True)
+        for line in proc.stdout:
+            key, _, value = line.strip().partition('=')
+            # out_time_us is 'N/A' until the first frame is written.
+            if on_progress and key == 'out_time_us' and value.isdigit():
+                on_progress(int(value) / 1_000_000)
+        proc.wait()
+        if proc.returncode != 0:
+            errors.seek(0)
+            raise VideoError(_last_line(errors.read()) or f'ffmpeg exited with code {proc.returncode}')

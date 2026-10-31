@@ -7,7 +7,6 @@ tiny synthetic clips and are skipped when ffmpeg isn't installed. Run with:
 """
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 import pytest
@@ -111,8 +110,7 @@ def test_process_video_writes_mp4_and_webm_with_geometry(clip, tmp_path):
     geometry = {'crop': None, 'resize': c.parse_resize('160x'), 'mode': 'fit',
                 'gravity': 'center', 'allow_upscale': False}
     out = tmp_path / 'out'
-    r = c.process_video(clip, out, in_place=False, crf=30, webm=True, strip_audio=False,
-                        abort_event=threading.Event(), geometry=geometry)
+    r = c.process_video(clip, out, in_place=False, crf=30, webm=True, strip_audio=False, geometry=geometry)
     assert 'error' not in r
     assert (r['out_width'], r['out_height']) == (160, 120)
     assert (out / 'clip.mp4').stat().st_size == r['compressed_size']
@@ -128,17 +126,21 @@ def test_process_video_keeps_original_when_reencode_is_bigger(tmp_path):
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=320x240:rate=10',
                     '-t', '1', '-c:v', 'libx264', '-crf', '51', str(src)], check=True)
     out = tmp_path / 'out'
-    r = c.process_video(src, out, in_place=False, crf=0, webm=False, strip_audio=False,
-                        abort_event=threading.Event())
+    r = c.process_video(src, out, in_place=False, crf=0, webm=False, strip_audio=False)
     assert r['kept_original'] is True
     assert (out / 'flat.mp4').read_bytes() == src.read_bytes()
 
 
 @needs_ffmpeg
 def test_process_video_in_place_keeps_non_mp4_source(clip):
-    r = c.process_video(clip, None, in_place=True, crf=30, webm=False, strip_audio=True,
-                        abort_event=threading.Event())
+    r = c.process_video(clip, None, in_place=True, crf=30, webm=False, strip_audio=True)
     assert 'error' not in r
     assert clip.exists()
     assert clip.with_suffix('.mp4').exists()
     assert not v.probe(clip.with_suffix('.mp4'))['has_audio']
+
+
+def test_build_filter_skips_steps_that_change_nothing():
+    # 640px wide source, --resize 1000x without upscale: capped to 640x360.
+    steps = c.plan_geometry(640, 360, resize=c.parse_resize('1000x'))
+    assert v.build_filter(steps, 640, 360) == (None, (640, 360))

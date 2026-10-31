@@ -1,18 +1,16 @@
-# Image Compressor — TinyPNG API + WebP Converter
+# Image Compressor: local image compression, WebP conversion and video compression
 
 ## Goal
 
-Python CLI and web tool that compresses PNG, JPEG and WebP images using the TinyPNG API and converts them to WebP, reporting the space savings obtained. The CLI also compresses videos locally with ffmpeg (phase 1: CLI only, web UI not yet).
+Python CLI and web tool that compresses PNG, JPEG and WebP images with Pillow and converts them to WebP, reporting the space savings obtained. The CLI and web UI also compress videos with ffmpeg. Everything runs locally: no API key, account or network access.
 
 ---
 
 ## Stack
 
 - Python 3.8+
-- `tinify` (official TinyPNG API client)
-- `Pillow` (WebP conversion)
+- `Pillow` (image compression, WebP conversion, crop/resize)
 - `flask` (web interface)
-- `python-dotenv` (loads `.env` for API key)
 - `argparse` (CLI)
 - `pathlib` (path handling)
 - `concurrent.futures` (parallel processing)
@@ -33,7 +31,6 @@ image-compressor/
 ├── CLAUDE.md
 ├── README.md
 ├── requirements.txt
-├── .env                 # API key (not committed)
 ├── .gitignore
 ├── compressor.py        # CLI script (image + video pipeline, report)
 ├── video.py             # ffmpeg/ffprobe wrapper (probe, filter chain, encode)
@@ -46,43 +43,36 @@ image-compressor/
 
 ---
 
-## API key
-
-The key is resolved in this priority order:
-
-1. `.env` file (`TINYPNG_API_KEY=...`)
-2. `TINYPNG_API_KEY` environment variable
-3. `--api-key` CLI argument
-
-Both `compressor.py` and `app.py` call `load_dotenv()` at startup so the `.env` file is always picked up. If no key is found and TinyPNG compression is required, a clear error is shown with a link to https://tinypng.com/developers.
-
----
-
 ## Required features
 
-### 1. Compression with TinyPNG
+### 1. Image compression (local, Pillow)
 
-- Use the `tinify` library with the API key resolved above
 - Support PNG, JPEG and WebP as input formats
-- Keep the original format of the compressed file (PNG → PNG, JPEG → JPEG, WebP → WebP)
+- Keep the original format of the compressed file (PNG → PNG, JPEG → JPEG, WebP → WebP), via `optimize_image()`:
+  - PNG: lossless, re-saved with `optimize=True` (zlib level 9); pixels are unchanged
+  - JPEG: re-encoded at `--quality` with `optimize=True, progressive=True`
+  - WebP: re-encoded at `--quality`
+- ICC profile and EXIF are preserved
+- If the re-encode comes out no smaller than its source (an already well-optimized file), the source bytes are kept instead and the file is flagged with `*` in the report (`kept_original`)
+- Writes through a temp file, so `--in-place` never leaves a half-written original
 
 ### 2. WebP conversion
 
-- After compressing, convert the result to WebP using Pillow (local, no API)
-- WebP quality must be configurable (default: 85)
+- Convert to WebP with Pillow from the (cropped/resized) source, not from the compressed file, so a JPEG never goes through two lossy passes
+- Quality is configurable with `--quality` (default: 85), shared with JPEG compression
 - Save both the compressed original file and the WebP
-- If the input is already WebP, TinyPNG's compressed output *is* the WebP deliverable — skip the redundant Pillow re-encode pass (it would only add a second lossy pass) and report the same file/size for both "compressed" and "WebP"
+- If the input is already WebP, the compressed output *is* the WebP deliverable: skip the redundant second encode and report the same file/size for both "compressed" and "WebP"
 
 ### 3. Batch processing
 
 - Accept one or more individual images or entire folders as input
-- Process in parallel with `ThreadPoolExecutor` (max 5 workers, API limit)
+- Process in parallel with `ThreadPoolExecutor` (`--workers`, default 5)
 - Skip files that are not PNG, JPEG or WebP with a console warning
 
 ### 4. Crop and resize (optional, local)
 
 - Available in both the CLI (`--crop` / `--resize`) and the web UI (crop/resize settings + per-file cropper)
-- Runs locally with Pillow, **before** TinyPNG compression — so it also works in `--webp-only` mode with no API key, and reduces the bytes uploaded to the API
+- Runs with Pillow **before** compression, so compression and WebP conversion work from the transformed image
 - Crop always runs before resize
 - Crop accepts either a pixel box (`X,Y,W,H`) or an aspect ratio (`W:H`, cropped centered or with a configurable gravity: `center`/`top`/`bottom`/`left`/`right`)
 - Resize accepts `WxH`, `Wx` (width only, height keeps aspect), `xH` (height only) or a percentage (`NN%`), with three modes:
@@ -94,19 +84,31 @@ Both `compressor.py` and `app.py` call `load_dotenv()` at startup so the `.env` 
 - EXIF orientation is corrected before crop coordinates are applied (`get_image_dimensions` and the crop step both use the corrected size), matching what a photo viewer or browser shows
 - Animated WebP/GIF sources are flattened to their first frame, with a console warning
 - An invalid crop/resize spec is a `GeometryError`: CLI argument parsing fails fast before any processing starts; a per-image geometry failure (e.g. a crop box entirely outside the image) skips that file with a warning and the batch continues
-- The crop/resize pass writes to a temp file, never straight to the destination — so `--in-place` stays safe if TinyPNG fails afterwards
+- The crop/resize pass writes to a temp file, never straight to the destination, so `--in-place` stays safe if a later step fails
 
-### 4b. Video compression (CLI only, local)
+### 4b. Video compression (local, CLI + web)
 
 - Inputs: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, mixed freely with images in the same folder
-- Runs locally with ffmpeg, no TinyPNG involved, so no API key is needed when the input only has videos
-- Output: H.264 MP4 (`libx264 -preset slow`, CRF `--video-crf`, default 26, `yuv420p`, `+faststart`, AAC 128k); with `--webm` also VP9 WebM (CRF = `--video-crf` + 8, Opus 96k)
-- `--strip-audio` drops the audio track
+- Output: H.264 MP4 (`libx264`, preset `--video-preset`, default `slow`; CRF `--video-crf`, default 26; `yuv420p`, `+faststart`, AAC 128k); with `--webm` also VP9 WebM (CRF = `--video-crf` + 8, Opus 96k; the preset never applies to VP9)
+- Quality options (same values in the CLI help and the web select):
+
+  | Label | CRF | Use |
+  |---|---|---|
+  | High | 22 | Best quality, big files |
+  | Balanced (default) | 26 | Default behavior |
+  | Small | 30 | |
+  | Very small | 32 | Web with good detail |
+  | Web hero minimum | 34 | Hero backgrounds; may lose detail in gradients and shadows |
+
+- `--video-preset` (`slow` default, `slower`, `veryslow`): slower presets reach the same quality in fewer bytes but encode several times slower
+- `--strip-audio` drops the audio track; the report only says "no audio" when the source actually had audio
+- `--poster` writes `<name>-poster.jpg` next to the MP4: the frame at 1s (or the first frame for clips under 1s), through the same crop/resize filter as the video (`video.extract_poster()`)
+- `--hero` is a web hero profile: resize to `1920x` (fit, no upscale), no audio, CRF 32, preset `veryslow` and a poster. Precedence is explicit flags > `--hero` > defaults, resolved in one place, `compressor.resolve_video_settings()`, which both the CLI and `app.py` call. A user resize is kept as-is; a user crop without a resize keeps the crop and gets the 1920px resize added. The hero resize only applies to videos, never to images in the same batch
 - Geometry reuses `plan_geometry()` (shared with the Pillow path) translated to ffmpeg `crop`/`scale` filters by `video.build_filter()`; dimensions are measured after rotation metadata is applied, and the final size is rounded down to even numbers for 4:2:0
 - Videos run in their own single-worker pool (ffmpeg already uses all cores), concurrently with the image pool
-- If an `.mp4`/`.webm` source re-encodes bigger and nothing else was requested (no geometry, no audio actually stripped), the original bytes are kept for that output and flagged with `*` in the report
+- If an `.mp4`/`.webm` source re-encodes bigger and nothing else was requested (no geometry that actually changes the frame, no audio actually stripped), the original bytes are kept for that output and flagged with `*` in the report
 - Encodes go to temp files and only replace their destination on success. With `--in-place`, a `.mp4` source is replaced; other formats get a `.mp4` beside them and the original is never deleted
-- `--quality`, `--webp-only` and `--no-webp` only affect images
+- `--quality` and `--no-webp` only affect images
 - If any video is in the input and ffmpeg/ffprobe (or a required encoder) is missing, fail fast before processing
 
 ### 5. Results report
@@ -129,10 +131,12 @@ Expected output example:
 │ banner.png  │ 1600x900 → 800x450 │   1.2 MB │     420 KB │ 310 KB │   75.2% │
 │ product.jpg │            800x600 │   800 KB │     310 KB │ 240 KB │   70.0% │
 └─────────────┴────────────────────┴──────────┴────────────┴────────┴─────────┘
-Total saved: 1.03 MB | API compressions remaining: 487/500
+Total saved: 1.03 MB
 ```
 
-Videos are printed in a second table with `File | Dimensions | Duration | Original | MP4 | WebM | Savings`; savings use the smallest output. "Total saved" covers both tables.
+A `*` after the Compressed size means the original was kept because re-encoding made it bigger.
+
+Videos are printed in a second table with `File | Dimensions | Duration | Encode | Original | MP4 | WebM | Savings`, where Encode shows the CRF and preset used (plus "no audio" when audio was removed) so runs can be compared; savings use the smallest output. Generated posters are listed under the table. "Total saved" covers both tables.
 
 ### 6. CLI interface
 
@@ -146,17 +150,14 @@ python3 compressor.py ./images/
 # Specify output folder
 python3 compressor.py ./images/ --output ./optimized/
 
-# WebP-only mode (skip TinyPNG compression, no API key needed)
-python3 compressor.py ./images/ --webp-only --quality 90
+# Higher JPEG/WebP quality
+python3 compressor.py ./images/ --quality 90
 
 # Replace original files in-place
 python3 compressor.py ./images/ --in-place
 
-# Pass the API key directly (overrides .env)
-python3 compressor.py ./images/ --api-key YOUR_API_KEY
-
 # Resize to a max width of 800px, height scaled to keep aspect
-python3 compressor.py ./images/ --resize 800x --api-key YOUR_API_KEY
+python3 compressor.py ./images/ --resize 800x
 
 # Center-crop to 16:9, then resize to exactly cover 400x400 (cropping the excess)
 python3 compressor.py photo.png --crop 16:9 --resize 400x400 --resize-mode cover
@@ -167,19 +168,20 @@ python3 compressor.py photo.png --crop 16:9 --resize 400x400 --resize-mode cover
 | Argument           | Type                 | Default                       | Description                                                                     |
 | ------------------ | -------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
 | `input`             | positional (nargs=+) | —                             | One or more paths to images or folders (can be mixed)                          |
-| `--api-key`         | str                  | `.env` / `$TINYPNG_API_KEY`   | TinyPNG API key (overrides .env)                                                |
 | `--output`          | str                  | `./output/`                   | Output folder                                                                   |
-| `--quality`         | int                  | `85`                          | WebP quality (1–100)                                                            |
-| `--webp-only`       | flag                 | False                         | Skip TinyPNG compression, only convert to WebP                                 |
+| `--quality`         | int                  | `85`                          | JPEG and WebP quality (1–100); PNG is always lossless                           |
 | `--in-place`        | flag                 | False                         | Overwrite original files                                                        |
 | `--no-webp`         | flag                 | False                         | Do not generate WebP version                                                    |
-| `--workers`         | int                  | `5`                           | Parallel threads (max 5 due to API limit)                                      |
+| `--workers`         | int                  | `5`                           | Parallel threads for images                                                    |
 | `--crop`            | str                  | —                             | `X,Y,W,H` in pixels, or `W:H` for a centered/gravity-aligned aspect-ratio crop  |
 | `--resize`          | str                  | —                             | `800x600`, `800x` (width only), `x600` (height only), or `50%`                 |
 | `--resize-mode`     | choice               | `fit`                         | `fit` (contain), `cover` (fill + crop excess), `exact` (force dims, may distort) |
 | `--crop-gravity`    | choice               | `center`                      | `center` / `top` / `bottom` / `left` / `right`                                 |
 | `--allow-upscale`   | flag                 | False                         | Allow `--resize` to enlarge past the original size (blocked by default)        |
-| `--video-crf`       | int                  | `26`                          | Video quality as H.264 CRF (0–51, lower is better); VP9 uses CRF + 8           |
+| `--video-crf`       | int                  | `26`                          | Video quality as H.264 CRF (0–51, lower is better): 22/26/30/32/34, see 4b; VP9 uses CRF + 8 |
+| `--video-preset`    | choice               | `slow`                        | x264 preset for the MP4: `slow` / `slower` / `veryslow`                          |
+| `--poster`          | flag                 | False                         | Also save `<name>-poster.jpg` for each video                                    |
+| `--hero`            | flag                 | False                         | Web hero profile (1920px wide, no audio, CRF 32, `veryslow`, poster); explicit flags win |
 | `--webm`            | flag                 | False                         | Also generate a VP9 WebM version of each video                                 |
 | `--strip-audio`     | flag                 | False                         | Remove the audio track from videos                                             |
 
@@ -189,10 +191,7 @@ python3 compressor.py photo.png --crop 16:9 --resize 400x400 --resize-mode cover
 
 | Situation                     | Behavior                                                 |
 | ----------------------------- | -------------------------------------------------------- |
-| Invalid API key               | Immediate error with clear message                       |
-| 500 compression limit reached | Warning and pause compression; continue with WebP only   |
 | Input file not found          | Skip with console warning, continue with remaining files |
-| Network error                 | Retry 3 times with exponential backoff (1s, 2s, 4s)      |
 | Corrupt file                  | Skip with warning, continue                              |
 | Invalid `--crop`/`--resize` spec | Immediate error before any processing starts (CLI) or `400` response (web) |
 | Crop box entirely outside the image | Skip that file with a warning, continue with remaining files |
@@ -219,18 +218,25 @@ With `--in-place`:
 
 A Flask web server that exposes the same compression features via a browser UI.
 
-- **Drag-and-drop** upload for PNG, JPEG and WebP files
-- **TinyPNG toggle** — on by default; turn off to skip API compression
-- **WebP toggle** — on by default; turn off to skip WebP conversion
-- **WebP quality** slider (1–100, default 85)
+- **Drag-and-drop** upload for PNG, JPEG and WebP files, plus MP4/M4V/MOV/WebM/MKV videos when ffmpeg is installed on the server (otherwise the page is image-only)
+- **Settings card** sits below the upload card and only appears once files are added; its image section (quality, WebP toggle) shows only when the list has images, its video section only when it has videos, and Crop & Resize whenever there are files
+- **WebP toggle**: on by default; turn off to skip WebP conversion
+- **Image quality** slider (1–100, default 85), for JPEG and WebP; PNG is always lossless
 - **Crop & Resize** (collapsible settings panel):
   - Global resize (width/height, `fit`/`cover`/`exact`) and crop-aspect presets (Free/1:1/4:3/16:9/3:2) apply to every uploaded file by default
   - Each file chip has a ✎ button opening a per-file modal with a draggable/resizable crop box over a live preview (8 handles; only the 4 corners stay active while an aspect preset is locked, to keep the ratio exact), plus its own resize fields — this overrides the global setting for that file only
   - The modal's "Use global" clears a file's override; "Apply to all" promotes the current crop/resize to the global setting for every file (a freeform crop box only carries over if it matches one of the aspect presets — global crop can't be a pixel box since files can differ in size)
   - Chips show a `global` or `custom` badge so it's clear which files have their own override
-- Results table with per-file savings, before/after dimensions, and individual download links (compressed + WebP)
-- **Download all as ZIP** button in the summary row
-- Files stored in `web_output/<session-id>/` per request; API key loaded from `.env`
+- **Video settings** (only shown when a video is in the list):
+  - "Web hero mode" switch: presets the controls below to the hero values (Very small, max compression, remove audio, poster) for every control the user hasn't changed by hand, and turning it off puts those back to their defaults. It also sends `hero=1`, so the server adds the 1920px resize to videos without a resize of their own
+  - Quality select with the five options from 4b (CRF shown in each label); the two lowest show "Check the result full screen; if you see blocks in gradients, go up one option."
+  - "Max compression (slower)" toggle: sends `preset=veryslow` and warns that encoding takes several times longer. Off by default
+  - "Generate poster", "Also WebM" (off by default) and "Remove audio" toggles
+  - Videos are cropped over their first frame in the same per-file modal
+- Results: an image table with per-file savings, before/after dimensions, download links (compressed + WebP) and an "original kept" note when re-encoding didn't help, and a separate video table (Size, Duration, Original, MP4, WebM, Saved, Download) whose rows show upload/encode progress until each job finishes; finished rows show the CRF/preset under the file name and a Poster download when one was made
+- **Download all as ZIP** button in the summary row, shown once every image and video is done; videos are stored uncompressed in the ZIP since they already are
+- Images go to `/compress` in one request; each video is uploaded on its own (XHR, for upload progress) to `/compress-video`, which queues a background ffmpeg job (one encode at a time), and the page polls `/jobs/<job_id>` every second. The browser generates one session id per run and sends it to both, so images and videos land in the same `web_output/<session-id>/` and the same ZIP
+- Upload limits: 50 MB per `/compress` request (images), 500 MB per video
 
 ### Running the web server
 
@@ -245,6 +251,8 @@ python3 app.py
 |-------|--------|-------------|
 | `/` | GET | Serves the web UI |
 | `/compress` | POST | Accepts uploaded images + options; returns JSON results |
+| `/compress-video` | POST | Accepts one video + options; queues a background encode and returns `202 {job_id, session_id}` |
+| `/jobs/<job_id>` | GET | Status of a video job: `{status, progress, stage, file, result, error}` |
 | `/download/<session_id>/<filename>` | GET | Serves a single processed file for download |
 | `/download-zip/<session_id>` | GET | Streams a ZIP of all files from that session |
 
@@ -255,8 +263,8 @@ python3 app.py
 | Field | Type | Description |
 |-------|------|-------------|
 | `images` | file(s) | One or more PNG/JPEG/WebP files |
-| `quality` | int | WebP quality 1–100 |
-| `webp_only` | `"1"` / `"0"` | Skip TinyPNG compression |
+| `session_id` | 32 lowercase hex chars (optional) | Reuse a session so a run's images and videos share one folder/ZIP; anything else is ignored and a new id is generated |
+| `quality` | int | JPEG/WebP quality 1–100 (default 85); out of range or non-integer is a `400` |
 | `no_webp` | `"1"` / `"0"` | Skip WebP conversion |
 | `geometry` | JSON string (optional) | Crop/resize settings — see below |
 
@@ -301,6 +309,7 @@ python3 app.py
       "original_size": 1258291,
       "compressed_size": 429916,
       "webp_size": 316800,
+      "kept_original": false,
       "saving_pct": 74.8,
       "original_fmt": "1.2 MB",
       "compressed_fmt": "420.0 KB",
@@ -308,11 +317,39 @@ python3 app.py
       "download_compressed": "photo.png",
       "download_webp": "photo.webp"
     }
-  ],
-  "api_remaining": 487
+  ]
 }
 ```
 
 `out_width`/`out_height`/`out_dimensions` equal `width`/`height`/`dimensions` when no crop/resize was requested (or it didn't change the size).
 
 On error: `{ "error": "message" }` with an appropriate HTTP status code.
+
+### `/compress-video` request format
+
+`multipart/form-data` with fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `video` | file | One MP4/M4V/MOV/WebM/MKV file (max 500 MB) |
+| `session_id` | 32 hex chars (optional) | Same as on `/compress` |
+| `crf` | int (optional) | H.264 CRF 0–51 (VP9 uses CRF + 8) |
+| `preset` | string (optional) | x264 preset: `slow`, `slower` or `veryslow`; anything else is a `400` |
+| `hero` | `"1"` / `"0"` (optional) | Apply the hero profile to whatever crf/preset/strip_audio/poster/resize isn't sent |
+| `webm` | `"1"` / `"0"` | Also produce a VP9 WebM |
+| `strip_audio` | `"1"` / `"0"` (optional) | Drop the audio track |
+| `poster` | `"1"` / `"0"` (optional) | Also produce `<name>-poster.jpg` |
+| `geometry` | JSON string (optional) | That one file's effective crop/resize entry: the same shape as `geometry.global` on `/compress` (not the `{global, files}` map) |
+
+Optional fields left out are "not chosen": the hero profile fills them when `hero=1`, otherwise the defaults (CRF 26, `slow`, audio kept, no poster) do. A bad `crf` or `preset`, unsupported format or malformed `geometry` returns `400` before anything is queued; missing ffmpeg/encoders returns `503`. A per-file failure (corrupt video, crop box outside the frame) shows up as the job's `error`.
+
+### `/jobs/<job_id>` response
+
+```json
+{ "status": "running", "progress": 0.42, "stage": "mp4", "file": "clip.mov", "result": null, "error": null }
+```
+
+- `status`: `queued` → `running` → `done` | `error`
+- `progress`: 0–1 across all outputs (MP4, then WebM if requested); `stage` is the format being encoded
+- `result` (when `done`): like an image result, plus `kind: "video"`, `duration`, `duration_fmt`, `webm_size`/`webm_fmt`, `download_webm`, `poster_size`/`poster_fmt`, `download_poster`, `crf`, `preset`, `audio_removed` and `kept_original`; `download_compressed` is the `.mp4`. Posters are included in the session ZIP
+- Jobs live in memory; finished jobs are pruned after an hour, and a server restart forgets them

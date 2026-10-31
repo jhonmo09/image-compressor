@@ -211,6 +211,19 @@
     .dl-btn.webp { background: #e8f5e9; color: #2e7d32; }
     .dl-btn.webp:hover { background: #d0ead2; }
 
+    .results-subhead { font-size: 13px; font-weight: 600; color: #636366; margin: 24px 0 6px; }
+    .results-subhead:first-child { margin-top: 0; }
+    .progress { height: 6px; background: #e5e5ea; border-radius: 3px; overflow: hidden; min-width: 140px; }
+    .progress-bar { height: 100%; background: #007aff; transition: width .3s; }
+    .progress-label { font-size: 12px; color: #636366; margin-top: 5px; }
+    .kept-note { font-size: 11px; color: #aeaeb2; display: block; }
+
+    .settings-section:not([hidden]) ~ .settings-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid #f2f2f7; }
+    .video-settings select {
+      padding: 9px 10px; border: 1.5px solid #e5e5ea; border-radius: 9px; font-size: 13px;
+      background: #fafafa; outline: none; min-width: 200px;
+    }
+
     .summary {
       display: flex; justify-content: space-between; align-items: center;
       padding: 16px 20px; background: #f2f2f7; border-radius: 10px; margin-top: 20px;
@@ -218,7 +231,7 @@
     }
     .summary-saved { font-size: 22px; font-weight: 700; color: #34c759; }
     .summary-label { font-size: 12px; color: #aeaeb2; }
-    .api-counter { font-size: 13px; color: #636366; }
+    .summary-note { font-size: 13px; color: #636366; }
 
     .btn-zip {
       display: inline-flex; align-items: center; gap: 7px;
@@ -252,7 +265,8 @@
       max-height: 55vh; overflow: hidden;
     }
     .cropper-frame { position: relative; display: inline-block; line-height: 0; user-select: none; touch-action: none; }
-    .cropper-frame img { display: block; max-width: 100%; max-height: calc(55vh - 20px); -webkit-user-drag: none; pointer-events: none; }
+    .cropper-frame img, .cropper-frame video { display: block; max-width: 100%; max-height: calc(55vh - 20px); -webkit-user-drag: none; pointer-events: none; }
+    .cropper-frame img[hidden], .cropper-frame video[hidden] { display: none; }
     .crop-box {
       position: absolute; border: 2px solid #fff;
       box-shadow: 0 0 0 9999px rgba(0,0,0,.55);
@@ -299,27 +313,89 @@
 
 <main>
 
-  <!-- Settings -->
+  <!-- Upload -->
   <div class="card">
+    <h2>Files</h2>
+    <div class="drop-zone" id="drop-zone">
+      <div class="drop-icon">🖼</div>
+      {% if video_enabled %}
+      <div class="drop-text">Drop images or videos here or click to select</div>
+      <div class="drop-hint">PNG, JPEG, WebP up to 50 MB total &nbsp;·&nbsp; MP4, MOV, WebM, MKV up to {{ (max_video_bytes / 1048576) | int }} MB each</div>
+      <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.webp,.mp4,.m4v,.mov,.webm,.mkv" multiple style="display:none">
+      {% else %}
+      <div class="drop-text">Drop images here or click to select</div>
+      <div class="drop-hint">PNG, JPEG and WebP &nbsp;·&nbsp; up to 50 MB total &nbsp;·&nbsp; install ffmpeg on the server to enable video</div>
+      <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.webp" multiple style="display:none">
+      {% endif %}
+    </div>
+    <div class="file-chips" id="file-chips"></div>
+  </div>
+
+  <!-- Settings (shown once files are added; each section only for the file types present) -->
+  <div class="card" id="settings-card" hidden>
     <h2>Settings</h2>
-    <div class="field">
-      <label>WebP Quality</label>
-      <div class="quality-row">
-        <input type="range" id="quality" min="1" max="100" value="85">
-        <span class="quality-badge" id="quality-val">85</span>
+    <div class="settings-section" id="image-settings" hidden>
+      <div class="field">
+        <label>Image Quality</label>
+        <div class="quality-row">
+          <input type="range" id="quality" min="1" max="100" value="85">
+          <span class="quality-badge" id="quality-val">85</span>
+        </div>
+        <div class="hint">Applies to JPEG and WebP. PNG is always compressed losslessly.</div>
+      </div>
+      <div class="toggles" style="margin-top: 18px;">
+        <label class="toggle active" id="toggle-webp">
+          <input type="checkbox" id="use-webp" checked>
+          <span class="toggle-dot"></span>
+          WebP
+        </label>
       </div>
     </div>
-    <div class="toggles" style="margin-top: 18px;">
-      <label class="toggle" id="toggle-tinypng">
-        <input type="checkbox" id="use-tinypng">
-        <span class="toggle-dot"></span>
-        TinyPNG
-      </label>
-      <label class="toggle active" id="toggle-webp">
-        <input type="checkbox" id="use-webp" checked>
-        <span class="toggle-dot"></span>
-        WebP
-      </label>
+
+    <div class="settings-section video-settings" id="video-settings" hidden>
+      <div class="toggles" style="margin-top: 0;">
+        <label class="toggle" id="toggle-hero">
+          <input type="checkbox" id="hero-mode">
+          <span class="toggle-dot"></span>
+          Web hero mode
+        </label>
+      </div>
+      <div class="hint" id="hero-hint" hidden>Resizes to 1920px wide (unless you set a resize), removes audio, uses "Very small" with maximum compression and generates a poster. Change any option below to override it.</div>
+
+      <div class="field" style="margin-top: 16px;">
+        <label>Video quality</label>
+        <select id="video-crf">
+          <option value="22">High (CRF 22): best quality, big files</option>
+          <option value="26" selected>Balanced (CRF 26)</option>
+          <option value="30">Small (CRF 30)</option>
+          <option value="32">Very small (CRF 32): web with good detail</option>
+          <option value="34">Web hero minimum (CRF 34): hero backgrounds</option>
+        </select>
+        <div class="hint" id="video-crf-hint"></div>
+      </div>
+      <div class="toggles">
+        <label class="toggle" id="toggle-max-compression">
+          <input type="checkbox" id="max-compression">
+          <span class="toggle-dot"></span>
+          Max compression (slower)
+        </label>
+        <label class="toggle" id="toggle-poster">
+          <input type="checkbox" id="make-poster">
+          <span class="toggle-dot"></span>
+          Generate poster
+        </label>
+        <label class="toggle" id="toggle-webm">
+          <input type="checkbox" id="use-webm">
+          <span class="toggle-dot"></span>
+          Also WebM (slower)
+        </label>
+        <label class="toggle" id="toggle-strip-audio">
+          <input type="checkbox" id="strip-audio">
+          <span class="toggle-dot"></span>
+          Remove audio
+        </label>
+      </div>
+      <div class="hint" id="max-compression-hint" hidden>Uses the x264 "veryslow" preset: smaller MP4s, but encoding takes several times longer.</div>
     </div>
 
     <button type="button" class="geo-toggle-btn" id="geo-section-toggle">
@@ -330,7 +406,7 @@
 
     <div class="geo-panel" id="geo-panel" hidden>
       <div class="field">
-        <label>Resize all images</label>
+        <label>Resize all files</label>
         <div class="dim-row">
           <input type="number" id="g-resize-w" placeholder="Width" min="1">
           <span class="dim-x">×</span>
@@ -341,7 +417,7 @@
             <option value="exact">Exact</option>
           </select>
         </div>
-        <div class="hint">Leave one blank to keep each image's own aspect ratio.</div>
+        <div class="hint">Leave one blank to keep each file's own aspect ratio.</div>
       </div>
 
       <div class="field">
@@ -372,20 +448,8 @@
         </label>
       </div>
 
-      <div class="hint" style="margin-top: 14px;">Any file can override these from its own ✎ button below.</div>
+      <div class="hint" style="margin-top: 14px;">Any file can override these from its own ✎ button above.</div>
     </div>
-  </div>
-
-  <!-- Upload -->
-  <div class="card">
-    <h2>Images</h2>
-    <div class="drop-zone" id="drop-zone">
-      <div class="drop-icon">🖼</div>
-      <div class="drop-text">Drop images here or click to select</div>
-      <div class="drop-hint">PNG, JPEG and WebP &nbsp;·&nbsp; up to 50 MB total</div>
-      <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.webp" multiple style="display:none">
-    </div>
-    <div class="file-chips" id="file-chips"></div>
   </div>
 
   <!-- Status + Button -->
@@ -403,20 +467,20 @@
   <!-- Results -->
   <div class="card" id="results-section">
     <h2>Results</h2>
-    <table class="results-table">
-      <thead>
-        <tr>
-          <th>File</th>
-          <th>Size</th>
-          <th>Original</th>
-          <th>Compressed</th>
-          <th>WebP</th>
-          <th>Saved</th>
-          <th>Download</th>
-        </tr>
-      </thead>
-      <tbody id="results-body"></tbody>
-    </table>
+    <div id="image-results" hidden>
+      <div class="results-subhead" id="image-results-title" hidden>Images</div>
+      <table class="results-table">
+        <thead><tr id="image-results-head"></tr></thead>
+        <tbody id="results-body"></tbody>
+      </table>
+    </div>
+    <div id="video-results" hidden>
+      <div class="results-subhead" id="video-results-title" hidden>Videos</div>
+      <table class="results-table">
+        <thead><tr id="video-results-head"></tr></thead>
+        <tbody id="video-results-body"></tbody>
+      </table>
+    </div>
     <div class="summary" id="summary"></div>
   </div>
 
@@ -433,6 +497,7 @@
     <div class="cropper-stage" id="cropper-stage">
       <div class="cropper-frame" id="cropper-frame">
         <img id="cropper-img" alt="">
+        <video id="cropper-video" muted playsinline preload="auto" hidden></video>
         <div class="crop-box" id="crop-box" hidden>
           <div class="crop-handle" data-dir="nw"></div>
           <div class="crop-handle" data-dir="n"></div>
@@ -457,7 +522,7 @@
     </div>
 
     <div class="field">
-      <label>Resize this image</label>
+      <label>Resize this file</label>
       <div class="dim-row">
         <input type="number" id="m-resize-w" placeholder="Width" min="1">
         <span class="dim-x">×</span>
@@ -495,7 +560,7 @@
       <button type="button" class="btn-secondary" id="m-cancel">Cancel</button>
       <button type="button" class="btn-primary" id="m-apply">Apply</button>
     </div>
-    <div class="hint" style="text-align:right;">"Apply to all" shares the aspect + resize globally — a freeform crop box can't apply to images of a different size.</div>
+    <div class="hint" style="text-align:right;">"Apply to all" shares the aspect + resize globally; a freeform crop box can't apply to files of a different size.</div>
   </div>
 </div>
 
@@ -507,15 +572,62 @@
   // ------------------------------------------------------------------
   $('quality').addEventListener('input', e => { $('quality-val').textContent = e.target.value; });
 
-  ['toggle-tinypng', 'toggle-webp'].forEach(id => {
+  ['toggle-webp', 'toggle-webm', 'toggle-strip-audio', 'toggle-hero', 'toggle-max-compression', 'toggle-poster'].forEach(id => {
     const label = $(id);
     const cb = label.querySelector('input');
     cb.addEventListener('change', () => label.classList.toggle('active', cb.checked));
   });
 
   // ------------------------------------------------------------------
+  // Video options
+  // ------------------------------------------------------------------
+  // Hero mode presets the controls the user hasn't changed themselves, so
+  // its values stay visible and overridable. The 1920px resize is applied
+  // server-side (only to videos, and only without a resize of their own).
+  const HERO_VALUES    = { 'video-crf': '32', 'max-compression': true,  'strip-audio': true,  'make-poster': true };
+  const VIDEO_DEFAULTS = { 'video-crf': '26', 'max-compression': false, 'strip-audio': false, 'make-poster': false };
+  const touchedVideoControls = new Set();
+
+  Object.keys(HERO_VALUES).forEach(id => {
+    $(id).addEventListener('change', () => { touchedVideoControls.add(id); updateVideoHints(); });
+  });
+
+  function setVideoControl(id, value) {
+    const el = $(id);
+    if (el.type === 'checkbox') {
+      el.checked = value;
+      el.closest('.toggle').classList.toggle('active', value);
+    } else {
+      el.value = value;
+    }
+  }
+
+  $('hero-mode').addEventListener('change', () => {
+    const values = $('hero-mode').checked ? HERO_VALUES : VIDEO_DEFAULTS;
+    Object.entries(values).forEach(([id, value]) => {
+      if (!touchedVideoControls.has(id)) setVideoControl(id, value);
+    });
+    updateVideoHints();
+  });
+
+  function updateVideoHints() {
+    const crf = parseInt($('video-crf').value, 10);
+    $('video-crf-hint').textContent = crf >= 32
+      ? 'Check the result full screen; if you see blocks in gradients, go up one option.'
+      : 'Lower CRF means better quality and bigger files.';
+    $('max-compression-hint').hidden = !$('max-compression').checked;
+    $('hero-hint').hidden = !$('hero-mode').checked;
+  }
+
+  // ------------------------------------------------------------------
   // File selection state
   // ------------------------------------------------------------------
+  const VIDEO_ENABLED = {{ 'true' if video_enabled else 'false' }};
+  const MAX_VIDEO_BYTES = {{ max_video_bytes }};
+  const IMAGE_RE = /\.(png|jpe?g|webp)$/i;
+  const VIDEO_RE = /\.(mp4|m4v|mov|webm|mkv)$/i;
+  const isVideo = f => VIDEO_RE.test(f.name);
+
   let files = [];
   // Parallel to `files`. undefined = use global settings; an object = this
   // file's own override (crop/resize both null inside it means "no crop or
@@ -536,9 +648,13 @@
   fileInput.addEventListener('change', () => addFiles([...fileInput.files]));
 
   function addFiles(newFiles) {
-    const valid = newFiles.filter(f => /\.(png|jpe?g|webp)$/i.test(f.name));
-    const invalid = newFiles.filter(f => !/\.(png|jpe?g|webp)$/i.test(f.name));
-    if (invalid.length) showStatus('error', `Skipped ${invalid.length} unsupported file(s) — only PNG, JPEG and WebP accepted`);
+    const accepted = f => IMAGE_RE.test(f.name) || (VIDEO_ENABLED && isVideo(f));
+    const valid = newFiles.filter(accepted);
+    const invalid = newFiles.filter(f => !accepted(f));
+    if (invalid.length) {
+      const formats = VIDEO_ENABLED ? 'PNG, JPEG, WebP, MP4, MOV, WebM and MKV' : 'PNG, JPEG and WebP';
+      showStatus('error', `Skipped ${invalid.length} unsupported file(s): only ${formats} accepted`);
+    }
     files = [...files, ...valid];
     fileGeometry = [...fileGeometry, ...valid.map(() => undefined)];
     renderChips();
@@ -551,14 +667,17 @@
       if (override !== undefined) badge = `<span class="chip-badge custom">custom</span>`;
       else if (globalHasGeometry()) badge = `<span class="chip-badge">global</span>`;
       return `<span class="chip">
-        <span class="chip-name">${esc(f.name)}</span>
+        <span class="chip-name">${isVideo(f) ? '🎬 ' : ''}${esc(f.name)}</span>
         ${badge}
         <button type="button" class="chip-edit" onclick="openCropModal(${i})" title="Crop / resize">✎</button>
         <button class="chip-remove" onclick="removeFile(${i})" title="Remove">×</button>
       </span>`;
     }).join('');
     dropZone.classList.toggle('has-files', files.length > 0);
-    $('compress-btn').disabled = files.length === 0;
+    $('settings-card').hidden = files.length === 0;
+    $('image-settings').hidden = !files.some(f => !isVideo(f));
+    $('video-settings').hidden = !files.some(isVideo);
+    $('compress-btn').disabled = files.length === 0 || isRunning();
   }
 
   window.removeFile = i => {
@@ -685,7 +804,11 @@
     const src = existing !== undefined ? existing : globalGeometry;
 
     const objectUrl = URL.createObjectURL(file);
+    const fileIsVideo = isVideo(file);
     const img = $('cropper-img');
+    const vid = $('cropper-video');
+    img.hidden = fileIsVideo;
+    vid.hidden = !fileIsVideo;
 
     modalState = {
       idx, objectUrl,
@@ -697,10 +820,13 @@
     mLockOn = false;
     $('m-lock').classList.remove('active');
 
-    img.onload = () => {
-      modalState.naturalW = img.naturalWidth;
-      modalState.naturalH = img.naturalHeight;
-      modalState.scale = img.clientWidth / img.naturalWidth;
+    // Videos are cropped over their first frame. Browsers report
+    // videoWidth/videoHeight after applying rotation metadata, matching the
+    // upright size the server's ffprobe step measures crop coordinates in.
+    const onMediaReady = () => {
+      modalState.naturalW = fileIsVideo ? vid.videoWidth : img.naturalWidth;
+      modalState.naturalH = fileIsVideo ? vid.videoHeight : img.naturalHeight;
+      modalState.scale = activeMedia().clientWidth / modalState.naturalW;
 
       const spec = modalState.pendingCropSpec;
       if (typeof spec === 'string' && spec) {
@@ -718,7 +844,16 @@
       renderCropBox();
       syncModalAspectButtons();
     };
-    img.src = objectUrl;
+    if (fileIsVideo) {
+      vid.onloadeddata = onMediaReady;
+      vid.onerror = () => {
+        $('crop-readout').textContent = "Your browser can't preview this video format, so cropping isn't available. Resize still works.";
+      };
+      vid.src = objectUrl;
+    } else {
+      img.onload = onMediaReady;
+      img.src = objectUrl;
+    }
 
     $('modal-filename').textContent = file.name;
     $('m-resize-w').value = src.resize?.w ?? '';
@@ -736,7 +871,16 @@
     if (modalState?.objectUrl) URL.revokeObjectURL(modalState.objectUrl);
     modalState = null;
     $('cropper-img').src = '';
+    const vid = $('cropper-video');
+    vid.onloadeddata = vid.onerror = null;
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.load();
     $('crop-box').hidden = true;
+  }
+
+  function activeMedia() {
+    return $('cropper-video').hidden ? $('cropper-img') : $('cropper-video');
   }
 
   $('modal-close').addEventListener('click', closeCropModal);
@@ -748,9 +892,8 @@
     if (e.key === 'Escape' && modalState) closeCropModal();
   });
   window.addEventListener('resize', () => {
-    const img = $('cropper-img');
-    if (modalState && img.naturalWidth) {
-      modalState.scale = img.clientWidth / modalState.naturalW;
+    if (modalState && modalState.naturalW) {
+      modalState.scale = activeMedia().clientWidth / modalState.naturalW;
       renderCropBox();
     }
   });
@@ -890,6 +1033,7 @@
 
   document.querySelectorAll('#m-aspect-presets button[data-ratio]').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (!modalState.naturalW) return; // preview failed to load, nothing to crop against
       const spec = btn.dataset.ratio;
       if (spec === '') {
         modalState.aspectRatio = null;
@@ -987,130 +1131,345 @@
   // ------------------------------------------------------------------
   // Compress
   // ------------------------------------------------------------------
-  function buildGeometryField() {
+  // Images go to /compress in one request. Each video is uploaded on its
+  // own to /compress-video, which queues a background ffmpeg job; the page
+  // then polls /jobs/<id> for progress. Both share one session id so the
+  // ZIP download covers everything.
+  let run = null;
+
+  function isRunning() {
+    return !!run && (run.imagesPending || run.videos.some(v => !['done', 'error'].includes(v.state)));
+  }
+
+  function newSessionId() {
+    // crypto.randomUUID needs a secure context, which a LAN http:// URL isn't.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function buildGeometryField(indices) {
+    // `indices` are positions in `files`, in the order they're sent; the
+    // server keys overrides by position within this request.
     const globalPayload = globalHasGeometry() ? { ...globalGeometry } : null;
 
     const filesPayload = {};
     let anyOverride = false;
-    fileGeometry.forEach((g, i) => {
-      if (g !== undefined) { filesPayload[i] = g; anyOverride = true; }
+    indices.forEach((fileIdx, pos) => {
+      const g = fileGeometry[fileIdx];
+      if (g !== undefined) { filesPayload[pos] = g; anyOverride = true; }
     });
 
     if (!globalPayload && !anyOverride) return null;
     return JSON.stringify({ global: globalPayload, files: filesPayload });
   }
 
+  function effectiveGeometry(fileIdx) {
+    const g = fileGeometry[fileIdx];
+    if (g !== undefined) return g;
+    return globalHasGeometry() ? globalGeometry : null;
+  }
+
+  function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+
   $('compress-btn').addEventListener('click', async () => {
-    if (!files.length) return;
+    if (!files.length || isRunning()) return;
 
-    const webpOnly = !$('use-tinypng').checked;
-    const noWebp   = !$('use-webp').checked;
-    const quality  = $('quality').value;
-    const geometryField = buildGeometryField();
+    const imageIdx = [], videoIdx = [];
+    files.forEach((f, i) => (isVideo(f) ? videoIdx : imageIdx).push(i));
 
-    showStatus('loading', `Compressing ${files.length} image${files.length > 1 ? 's' : ''}…`);
+    run = {
+      sessionId: newSessionId(),
+      noWebp: !$('use-webp').checked,
+      webm: $('use-webm').checked,
+      imagesPending: imageIdx.length > 0,
+      imageResults: null,
+      imageError: null,
+      videos: videoIdx.map(i => ({ file: files[i].name, state: 'waiting', progress: 0 })),
+      shown: false,
+    };
+
+    const parts = [];
+    if (imageIdx.length) parts.push(plural(imageIdx.length, 'image'));
+    if (videoIdx.length) parts.push(plural(videoIdx.length, 'video'));
+    showStatus('loading', `Compressing ${parts.join(' and ')}…`);
     $('compress-btn').disabled = true;
     $('results-section').style.display = 'none';
+    renderResults();
 
+    await Promise.all([
+      imageIdx.length ? compressImages(imageIdx) : null,
+      videoIdx.length ? compressVideos(videoIdx) : null,
+    ]);
+
+    if (run.imageError) showStatus('error', run.imageError);
+    else clearStatus();
+    renderResults();
+    $('compress-btn').disabled = false;
+  });
+
+  async function compressImages(imageIdx) {
     const form = new FormData();
-    form.append('webp_only', webpOnly ? '1' : '0');
-    form.append('no_webp', noWebp ? '1' : '0');
-    form.append('quality', quality);
+    form.append('session_id', run.sessionId);
+    form.append('no_webp', run.noWebp ? '1' : '0');
+    form.append('quality', $('quality').value);
+    const geometryField = buildGeometryField(imageIdx);
     if (geometryField) form.append('geometry', geometryField);
-    files.forEach(f => form.append('images', f));
+    imageIdx.forEach(i => form.append('images', files[i]));
 
     try {
       const res  = await fetch('/compress', { method: 'POST', body: form });
       const data = await res.json();
-
       if (!res.ok) {
-        showStatus('error', data.error);
-        $('compress-btn').disabled = false;
+        run.imageError = data.error;
+      } else {
+        run.imageResults = data.results;
+      }
+    } catch (err) {
+      run.imageError = `Network error: ${err.message}`;
+    }
+    run.imagesPending = false;
+    renderResults();
+  }
+
+  async function compressVideos(videoIdx) {
+    // Upload one at a time (the server encodes one at a time anyway); the
+    // next upload can proceed while the previous video is encoding.
+    // Snapshot now: `files` can change (chips removed) while uploads are awaited.
+    const items = videoIdx.map(i => ({ file: files[i], geometry: effectiveGeometry(i) }));
+    const polls = [];
+    for (const [k, { file, geometry }] of items.entries()) {
+      const row = run.videos[k];
+      if (file.size > MAX_VIDEO_BYTES) {
+        row.state = 'error';
+        row.error = `Too large (limit ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB per video)`;
+        renderResults();
+        continue;
+      }
+      try {
+        const jobId = await uploadVideo(row, file, geometry);
+        row.state = 'queued';
+        renderResults();
+        polls.push(pollJob(row, jobId));
+      } catch (err) {
+        row.state = 'error';
+        row.error = err.message;
+        renderResults();
+      }
+    }
+    await Promise.all(polls);
+  }
+
+  function uploadVideo(row, file, geometry) {
+    // XHR rather than fetch, because fetch can't report upload progress.
+    return new Promise((resolve, reject) => {
+      const form = new FormData();
+      form.append('session_id', run.sessionId);
+      form.append('crf', $('video-crf').value);
+      form.append('preset', $('max-compression').checked ? 'veryslow' : 'slow');
+      form.append('hero', $('hero-mode').checked ? '1' : '0');
+      form.append('poster', $('make-poster').checked ? '1' : '0');
+      form.append('webm', run.webm ? '1' : '0');
+      form.append('strip_audio', $('strip-audio').checked ? '1' : '0');
+      if (geometry) form.append('geometry', JSON.stringify(geometry));
+      form.append('video', file);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/compress-video');
+      xhr.upload.onprogress = e => {
+        if (!e.lengthComputable) return;
+        const progress = Math.floor((e.loaded / e.total) * 100) / 100;
+        if (row.state !== 'uploading' || progress !== row.progress) {
+          row.state = 'uploading';
+          row.progress = progress;
+          renderResults();
+        }
+      };
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (_) { /* non-JSON error page */ }
+        if (xhr.status === 202) resolve(data.job_id);
+        else reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.send(form);
+    });
+  }
+
+  async function pollJob(row, jobId) {
+    let failures = 0;
+    while (true) {
+      await new Promise(r => setTimeout(r, 1000));
+      let job;
+      try {
+        const res = await fetch(`/jobs/${jobId}`);
+        job = await res.json();
+        if (!res.ok) throw new Error(job.error || `HTTP ${res.status}`);
+        failures = 0;
+      } catch (err) {
+        // Ride out a brief blip, but don't poll a dead server forever.
+        if (++failures < 5) continue;
+        row.state = 'error';
+        row.error = `Lost track of the encode: ${err.message}`;
+        renderResults();
         return;
       }
-
-      clearStatus();
-      renderResults(data.results, data.api_remaining, webpOnly, noWebp);
-    } catch (err) {
-      showStatus('error', `Network error: ${err.message}`);
+      row.state = job.status;
+      row.progress = job.progress;
+      row.stage = job.stage;
+      row.result = job.result;
+      row.error = job.error;
+      renderResults();
+      if (job.status === 'done' || job.status === 'error') return;
     }
+  }
 
-    $('compress-btn').disabled = false;
-  });
+  function sizeStr(r) {
+    return (r.out_dimensions && r.dimensions && r.out_dimensions !== r.dimensions)
+      ? `${r.dimensions} → ${r.out_dimensions}`
+      : (r.dimensions || '—');
+  }
 
-  // Render results table
-  function renderResults(results, apiRemaining, webpOnly, noWebp) {
-    const showCompressed = !webpOnly;
+  function dlLink(r, filename, label, cls = '') {
+    return `<a class="dl-btn ${cls}" href="/download/${r.session_id}/${encodeURIComponent(filename)}" download>${label}</a>`;
+  }
+
+  function progressCell(row) {
+    const pct = Math.round((row.progress || 0) * 100);
+    let label;
+    if (row.state === 'waiting') label = 'Waiting to upload…';
+    else if (row.state === 'uploading') label = `Uploading ${pct}%`;
+    else if (row.state === 'queued') label = 'Queued for encoding…';
+    else label = `Encoding ${row.stage ? row.stage.toUpperCase() + ' ' : ''}${pct}%`;
+    const width = ['uploading', 'running'].includes(row.state) ? pct : 0;
+    return `<div class="progress"><div class="progress-bar" style="width:${width}%"></div></div>
+      <div class="progress-label">${label}</div>`;
+  }
+
+  // Render both results tables (and the summary) from `run`.
+  function renderResults() {
+    if (!run) return;
+    const { noWebp, sessionId } = run;
+    let totalSaved = 0;
+    let anySuccess = false;
+
+    // --- Images ---
+    const imageResults = run.imageResults || [];
     const showWebp       = !noWebp;
-    const totalCols      = 5 + (showCompressed ? 1 : 0) + (showWebp ? 1 : 0);
+    const imageCols      = 6 + (showWebp ? 1 : 0);
 
-    // Update header to match visible columns
-    document.querySelector('.results-table thead tr').innerHTML = `
+    $('image-results-head').innerHTML = `
       <th>File</th>
       <th>Size</th>
       <th>Original</th>
-      ${showCompressed ? '<th>Compressed</th>' : ''}
+      <th>Compressed</th>
       ${showWebp       ? '<th>WebP</th>'        : ''}
       <th>Saved</th>
       <th>Download</th>`;
 
-    let totalOrig = 0, totalSaved = 0;
-
-    $('results-body').innerHTML = results.map(r => {
+    $('results-body').innerHTML = imageResults.map(r => {
       if (r.error) {
         return `<tr>
           <td class="filename">${esc(r.file)}</td>
-          <td colspan="${totalCols - 1}" class="error-cell">Error: ${esc(r.error)}</td>
+          <td colspan="${imageCols - 1}" class="error-cell">Error: ${esc(r.error)}</td>
         </tr>`;
       }
-
-      const best = r.webp_size || r.compressed_size;
-      totalOrig  += r.original_size;
-      totalSaved += r.original_size - best;
+      anySuccess = true;
+      totalSaved += r.original_size - (r.webp_size || r.compressed_size);
 
       const savingClass = r.saving_pct >= 30 ? 'saving' : 'saving low';
-      const sizeStr = (r.out_dimensions && r.dimensions && r.out_dimensions !== r.dimensions)
-        ? `${r.dimensions} → ${r.out_dimensions}`
-        : (r.dimensions || '—');
-
-      const dlComp = showCompressed
-        ? `<a class="dl-btn" href="/download/${r.session_id}/${encodeURIComponent(r.download_compressed)}" download>${ext(r.file)}</a>`
-        : '';
-      const dlWebp = showWebp && r.download_webp
-        ? `<a class="dl-btn webp" href="/download/${r.session_id}/${encodeURIComponent(r.download_webp)}" download>WebP</a>`
-        : '';
+      const kept = r.kept_original ? '<span class="kept-note">original kept (already compact)</span>' : '';
+      const dlComp = dlLink(r, r.download_compressed, ext(r.file));
+      const dlWebp = showWebp && r.download_webp ? dlLink(r, r.download_webp, 'WebP', 'webp') : '';
 
       return `<tr>
         <td class="filename">${esc(r.file)}</td>
-        <td class="dims">${sizeStr}</td>
+        <td class="dims">${sizeStr(r)}</td>
         <td>${r.original_fmt}</td>
-        ${showCompressed ? `<td>${r.compressed_fmt}</td>`   : ''}
+        <td>${r.compressed_fmt}${kept}</td>
         ${showWebp       ? `<td>${r.webp_fmt || '—'}</td>`  : ''}
         <td class="${savingClass}">${r.saving_pct}%</td>
         <td>${dlComp}${dlWebp}</td>
       </tr>`;
     }).join('');
 
+    // --- Videos ---
+    const videoCols = 7 + (run.webm ? 1 : 0);
+    $('video-results-head').innerHTML = `
+      <th>File</th>
+      <th>Size</th>
+      <th>Duration</th>
+      <th>Original</th>
+      <th>MP4</th>
+      ${run.webm ? '<th>WebM</th>' : ''}
+      <th>Saved</th>
+      <th>Download</th>`;
+
+    $('video-results-body').innerHTML = run.videos.map(row => {
+      if (row.state === 'error') {
+        return `<tr>
+          <td class="filename">${esc(row.file)}</td>
+          <td colspan="${videoCols - 1}" class="error-cell">Error: ${esc(row.error || 'Unknown error')}</td>
+        </tr>`;
+      }
+      if (row.state !== 'done') {
+        return `<tr>
+          <td class="filename">${esc(row.file)}</td>
+          <td colspan="${videoCols - 1}">${progressCell(row)}</td>
+        </tr>`;
+      }
+      const r = row.result;
+      anySuccess = true;
+      totalSaved += r.original_size - Math.min(r.compressed_size, r.webm_size ?? Infinity);
+
+      const savingClass = r.saving_pct >= 30 ? 'saving' : 'saving low';
+      const kept = r.kept_original ? '<span class="kept-note">original kept (already compact)</span>' : '';
+      const dlWebm = r.download_webm ? dlLink(r, r.download_webm, 'WebM', 'webp') : '';
+      const dlPoster = r.download_poster ? dlLink(r, r.download_poster, 'Poster') : '';
+      const encode = `CRF ${r.crf} · ${r.preset}${r.audio_removed ? ' · no audio' : ''}`;
+
+      return `<tr>
+        <td class="filename">${esc(r.file)}<span class="kept-note">${encode}</span></td>
+        <td class="dims">${sizeStr(r)}</td>
+        <td class="dims">${r.duration_fmt}</td>
+        <td>${r.original_fmt}</td>
+        <td>${r.compressed_fmt}${kept}</td>
+        ${run.webm ? `<td>${r.webm_fmt}</td>` : ''}
+        <td class="${savingClass}">${r.saving_pct}%</td>
+        <td>${dlLink(r, r.download_compressed, 'MP4')}${dlWebm}${dlPoster}</td>
+      </tr>`;
+    }).join('');
+
+    const hasImages = imageResults.length > 0;
+    const hasVideos = run.videos.length > 0;
+    $('image-results').hidden = !hasImages;
+    $('video-results').hidden = !hasVideos;
+    $('image-results-title').hidden = $('video-results-title').hidden = !(hasImages && hasVideos);
+
+    // --- Summary ---
+    const busy = isRunning();
     const savedMB = (totalSaved / (1024 * 1024)).toFixed(2);
-    const sessionId = results.find(r => r.session_id)?.session_id;
     let summaryHtml = `
       <div>
-        <div class="summary-label">Total saved</div>
+        <div class="summary-label">Total saved${busy ? ' so far' : ''}</div>
         <div class="summary-saved">${savedMB} MB</div>
       </div>`;
-    if (apiRemaining !== null) {
-      summaryHtml += `<div class="api-counter">API compressions remaining: <strong>${apiRemaining}</strong>/500</div>`;
-    }
-    if (sessionId) {
-      summaryHtml += `<a class="btn-zip" href="/download-zip/${sessionId}?webp_only=${webpOnly?'1':'0'}&no_webp=${noWebp?'1':'0'}" download>
+    if (busy) {
+      summaryHtml += `<div class="summary-note">ZIP download available when every file is done</div>`;
+    } else if (anySuccess) {
+      summaryHtml += `<a class="btn-zip" href="/download-zip/${sessionId}?no_webp=${noWebp?'1':'0'}" download>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Download all as ZIP
       </a>`;
     }
     $('summary').innerHTML = summaryHtml;
 
-    $('results-section').style.display = 'block';
-    $('results-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (hasImages || hasVideos) {
+      $('results-section').style.display = 'block';
+      if (!run.shown) {
+        run.shown = true;
+        $('results-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
   }
 
   function esc(s) {
@@ -1121,6 +1480,7 @@
   }
 
   // Init
+  updateVideoHints();
   updateGeoSummary();
   syncGlobalAspectButtons();
 </script>

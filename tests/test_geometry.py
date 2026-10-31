@@ -1,6 +1,6 @@
 """Tests for the crop/resize geometry pipeline (compressor.py).
 
-These cover only the local Pillow-based geometry code — no TinyPNG API key
+These cover only the local Pillow-based geometry code, with no API key
 or network access needed. Run with:
 
     python3 -m pytest tests/test_geometry.py -v

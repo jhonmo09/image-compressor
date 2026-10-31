@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""CLI image compressor using TinyPNG API and WebP conversion, plus local video compression."""
+"""CLI that compresses images with Pillow and converts them to WebP, plus video compression with ffmpeg.
+
+Everything runs locally: no API key or network access needed.
+"""
 
 import os
 import re
@@ -12,25 +15,21 @@ import argparse
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from dotenv import load_dotenv
-load_dotenv()
-
-try:
-    import tinify
-except ImportError:
-    print("Error: 'tinify' not installed. Run: pip install tinify pillow")
-    sys.exit(1)
-
 try:
     from PIL import Image, ImageOps
 except ImportError:
-    print("Error: 'Pillow' not installed. Run: pip install tinify pillow")
+    print("Error: 'Pillow' not installed. Run: pip install pillow")
     sys.exit(1)
 
 import video
 
 SUPPORTED_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
 _print_lock = threading.Lock()
+
+# Read once at import (os.umask can only be read by setting it), so temp
+# files can be given the permissions a normally created file would get.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
 
 
 class GeometryError(ValueError):
@@ -272,8 +271,8 @@ def write_geometry_pass(src, dst, crop=None, resize=None, mode='fit', gravity='c
 
     Preserves format, EXIF and ICC profile, and re-encodes as close to
     lossless as the format allows since this is only an intermediate step
-    before TinyPNG does the real compression. Returns the output (width,
-    height). Raises GeometryError on invalid geometry.
+    before optimize_image does the real compression. Returns the output
+    (width, height). Raises GeometryError on invalid geometry.
     """
     with Image.open(str(src)) as img:
         fmt = img.format
@@ -305,22 +304,6 @@ def write_geometry_pass(src, dst, crop=None, resize=None, mode='fit', gravity='c
         return out.size
 
 
-def compress_with_tinify(src, dst, retries=3):
-    for attempt in range(retries):
-        try:
-            tinify.from_file(str(src)).to_file(str(dst))
-            return
-        except (tinify.AccountError, tinify.ClientError):
-            raise
-        except (tinify.ServerError, tinify.ConnectionError):
-            if attempt < retries - 1:
-                delay = 2 ** attempt
-                safe_print(f"  Network error, retrying {Path(src).name} in {delay}s...")
-                time.sleep(delay)
-            else:
-                raise
-
-
 def get_image_dimensions(path):
     with Image.open(str(path)) as img:
         # exif_transpose corrects for EXIF orientation (e.g. a phone photo
@@ -342,11 +325,39 @@ def convert_to_webp(src, dst, quality):
         img.save(str(dst), 'WebP', **save_kwargs)
 
 
-def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
-                  api_limit_event, abort_event, geometry=None):
-    if abort_event.is_set():
-        return None
+def optimize_image(src, dst, quality):
+    """Re-encode src in its own format as compactly as Pillow allows, into dst.
 
+    PNG stays lossless (zlib level 9 via optimize=True); JPEG and WebP are
+    re-encoded at `quality`. If that comes out no smaller than src (common
+    for an already well-optimized file), src's bytes are kept instead.
+    Writes through a temp file, so dst may be src itself (--in-place).
+    Returns (size, kept_original).
+    """
+    src, dst = Path(src), Path(dst)
+    tmp = _temp_beside(dst)
+    try:
+        with Image.open(str(src)) as img:
+            fmt = img.format
+            save_kwargs = {k: img.info[k] for k in ('icc_profile', 'exif') if img.info.get(k)}
+            if fmt == 'PNG':
+                save_kwargs['optimize'] = True
+            elif fmt == 'JPEG':
+                save_kwargs.update(quality=quality, optimize=True, progressive=True)
+            else:
+                save_kwargs['quality'] = quality
+            img.save(str(tmp), format=fmt, **save_kwargs)
+
+        kept = tmp.stat().st_size >= src.stat().st_size
+        if kept:
+            shutil.copy(str(src), str(tmp))
+        _replace(tmp, dst)
+        return dst.stat().st_size, kept
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def process_image(img_path, output_dir, quality, no_webp, in_place, geometry=None):
     img_path = Path(img_path)
     try:
         original_size = img_path.stat().st_size
@@ -365,19 +376,17 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
         compressed_path = out / img_path.name
         webp_path = compressed_path if is_webp_input else out / img_path.with_suffix('.webp').name
 
-    # Crop/resize runs first, locally, into a temp file — TinyPNG then
-    # compresses the already-transformed image. Using a temp file (rather
-    # than writing straight to compressed_path) keeps --in-place safe: if
-    # TinyPNG fails afterwards, the original file is untouched.
+    # Crop/resize runs first into a temp file, and compression works from
+    # that. Using a temp file (rather than writing straight to
+    # compressed_path) keeps --in-place safe: if a later step fails, the
+    # original file is untouched.
     out_width, out_height = width, height
     source_path = img_path
     geometry_tmp = None
 
     if geometry:
         try:
-            fd, tmp_name = tempfile.mkstemp(suffix=img_path.suffix, dir=str(compressed_path.parent))
-            os.close(fd)
-            geometry_tmp = Path(tmp_name)
+            geometry_tmp = _temp_beside(compressed_path)
             out_width, out_height = write_geometry_pass(img_path, geometry_tmp, **geometry)
             source_path = geometry_tmp
         except Exception as e:
@@ -386,49 +395,26 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
             return {'file': img_path.name, 'error': f'Crop/resize failed: {e}'}
 
     try:
-        compressed_size = original_size
-        skip_compression = webp_only or api_limit_event.is_set()
-
-        if not skip_compression:
-            try:
-                compress_with_tinify(source_path, compressed_path)
-                compressed_size = compressed_path.stat().st_size
-            except tinify.AccountError as e:
-                if 'limit' in str(e).lower() or 'too many' in str(e).lower():
-                    safe_print("  Warning: API compression limit reached — switching to WebP-only mode")
-                    api_limit_event.set()
-                    skip_compression = True
-                else:
-                    abort_event.set()
-                    return {'file': img_path.name, 'error': str(e), 'fatal': True}
-            except tinify.ClientError as e:
-                return {'file': img_path.name, 'error': str(e)}
-            except Exception as e:
-                return {'file': img_path.name, 'error': str(e)}
-
-        if skip_compression and geometry and no_webp:
-            # webp-only (or API-limited) + no-webp + geometry: crop/resize
-            # is the only requested operation, so the transformed image
-            # itself is the deliverable and must actually be written out.
-            shutil.copy(str(source_path), str(compressed_path))
-            compressed_size = compressed_path.stat().st_size
-
         webp_size = None
-        if not no_webp:
-            if is_webp_input and not skip_compression:
-                # TinyPNG already produced an optimized WebP file at compressed_path
-                # (== webp_path); re-encoding it with Pillow would only add a second
-                # lossy pass, so reuse it as-is instead of writing it again.
-                webp_size = compressed_size
-            else:
-                source = source_path if skip_compression else compressed_path
-                try:
-                    convert_to_webp(source, webp_path, quality)
-                    webp_size = webp_path.stat().st_size
-                    if is_webp_input:
-                        compressed_size = webp_size
-                except Exception as e:
-                    return {'file': img_path.name, 'error': f"WebP conversion failed: {e}"}
+        if not no_webp and not is_webp_input:
+            # Converted from the source rather than the optimized file so a
+            # JPEG isn't put through two lossy passes, and before optimizing
+            # since with --in-place that step overwrites the source.
+            try:
+                convert_to_webp(source_path, webp_path, quality)
+                webp_size = webp_path.stat().st_size
+            except Exception as e:
+                return {'file': img_path.name, 'error': f"WebP conversion failed: {e}"}
+
+        try:
+            compressed_size, kept = optimize_image(source_path, compressed_path, quality)
+        except Exception as e:
+            return {'file': img_path.name, 'error': f'Compression failed: {e}'}
+
+        if is_webp_input and not no_webp:
+            # The optimized file at compressed_path (== webp_path) already is
+            # the WebP deliverable; another Pillow pass would only add loss.
+            webp_size = compressed_size
 
         return {
             'file': img_path.name,
@@ -439,6 +425,9 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
             'original_size': original_size,
             'compressed_size': compressed_size,
             'webp_size': webp_size,
+            # With crop/resize, what was "kept" is the transformed image,
+            # not the original, so only flag the untouched case.
+            'kept_original': kept and geometry_tmp is None,
         }
     finally:
         if geometry_tmp:
@@ -448,20 +437,57 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
 def _temp_beside(path):
     fd, tmp_name = tempfile.mkstemp(suffix=path.suffix, dir=str(path.parent))
     os.close(fd)
+    # mkstemp creates 0600 files; outputs should be readable like any other file.
+    os.chmod(tmp_name, 0o666 & ~_UMASK)
     return Path(tmp_name)
 
 
+def _replace(tmp, dst):
+    """Move tmp over dst, keeping dst's permissions if it already exists (--in-place)."""
+    if dst.exists():
+        shutil.copymode(str(dst), str(tmp))
+    os.replace(str(tmp), str(dst))
+
+
+HERO_CRF = 32
+HERO_PRESET = 'veryslow'
+HERO_RESIZE = {'type': 'dims', 'w': 1920, 'h': None}
+
+
+def resolve_video_settings(hero=False, crf=None, preset=None, geometry=None,
+                           strip_audio=None, poster=None):
+    """Resolve the final video settings: explicit choices > hero profile > defaults.
+
+    None means "not chosen explicitly". The hero profile (a web hero
+    background) resizes to 1920px wide, drops audio, uses CRF 32 with
+    x264 'veryslow' and generates a poster, each only where the caller
+    didn't choose otherwise. Shared by the CLI and the web app.
+    """
+    if hero and (geometry is None or geometry.get('resize') is None):
+        base = geometry or {'crop': None, 'mode': 'fit', 'gravity': 'center', 'allow_upscale': False}
+        # A width-only target ignores the resize mode, so 'fit' is implied.
+        geometry = {**base, 'resize': HERO_RESIZE}
+    return {
+        'crf': crf if crf is not None else (HERO_CRF if hero else video.DEFAULT_CRF),
+        'preset': preset if preset is not None else (HERO_PRESET if hero else video.DEFAULT_PRESET),
+        'geometry': geometry,
+        'strip_audio': strip_audio if strip_audio is not None else hero,
+        'poster': poster if poster is not None else hero,
+    }
+
+
 def process_video(video_path, output_dir, in_place, crf, webm, strip_audio,
-                  abort_event, geometry=None):
+                  geometry=None, on_progress=None, preset=video.DEFAULT_PRESET, poster=False):
     """Compress a video locally with ffmpeg to MP4 (and optionally WebM).
 
     The output is always .mp4/.webm, so with --in-place a .mov source gets
     a .mp4 next to it and the original is left alone. Both encodes go to
     temp files first and only replace their destinations once they succeed.
+    With `poster`, a JPEG frame through the same crop/resize is written
+    next to the MP4 as <name>-poster.jpg. on_progress, if given, is called
+    with (fraction 0-1 across all outputs, current format) as ffmpeg
+    reports progress.
     """
-    if abort_event.is_set():
-        return None
-
     video_path = Path(video_path)
     try:
         original_size = video_path.stat().st_size
@@ -481,6 +507,7 @@ def process_video(video_path, output_dir, in_place, crf, webm, strip_audio,
     targets = [('mp4', out_dir / video_path.with_suffix('.mp4').name)]
     if webm:
         targets.append(('webm', out_dir / video_path.with_suffix('.webm').name))
+    poster_path = out_dir / f'{video_path.stem}-poster.jpg' if poster else None
 
     # Re-encoding an already well-compressed file can make it bigger. When
     # nothing else was asked of it (no geometry, audio kept), keep the
@@ -494,17 +521,30 @@ def process_video(video_path, output_dir, in_place, crf, webm, strip_audio,
     sizes = {}
     kept_original = False
     try:
-        for fmt, dst in targets:
+        for i, (fmt, dst) in enumerate(targets):
+            report = None
+            if on_progress:
+                def report(seconds, i=i, fmt=fmt):
+                    done = min(seconds / info['duration'], 1.0) if info['duration'] else 0.0
+                    on_progress((i + done) / len(targets), fmt)
+                report(0)
             temps[fmt] = _temp_beside(dst)
-            video.encode(video_path, temps[fmt], fmt, crf, vf=vf, strip_audio=strip_audio)
+            video.encode(video_path, temps[fmt], fmt, crf, vf=vf, strip_audio=strip_audio,
+                         on_progress=report, preset=preset)
             sizes[fmt] = temps[fmt].stat().st_size
             if untouched and fmt == src_fmt and sizes[fmt] >= original_size:
                 shutil.copy(str(video_path), str(temps[fmt]))
                 sizes[fmt] = original_size
                 kept_original = True
 
+        if poster_path:
+            temps['poster'] = _temp_beside(poster_path)
+            video.extract_poster(video_path, temps['poster'], vf=vf, duration=info['duration'])
+            sizes['poster'] = temps['poster'].stat().st_size
+            targets.append(('poster', poster_path))
+
         for fmt, dst in targets:
-            os.replace(str(temps.pop(fmt)), str(dst))
+            _replace(temps.pop(fmt), dst)
     except (OSError, video.VideoError) as e:
         return {'file': video_path.name, 'error': f'Video encode failed: {e}'}
     finally:
@@ -522,7 +562,12 @@ def process_video(video_path, output_dir, in_place, crf, webm, strip_audio,
         'original_size': original_size,
         'compressed_size': sizes['mp4'],
         'webm_size': sizes.get('webm'),
+        'poster_size': sizes.get('poster'),
         'kept_original': kept_original,
+        'crf': crf,
+        'preset': preset,
+        # Only when there was audio to remove in the first place.
+        'audio_removed': strip_audio and info['has_audio'],
         'elapsed': time.monotonic() - started,
     }
 
@@ -547,7 +592,7 @@ def _print_table(headers, rows):
     print(hline('└', '┴', '┘'))
 
 
-def print_report(results, api_remaining):
+def print_report(results):
     valid = [r for r in results if r and 'original_size' in r]
     errors = [r for r in results if r and 'error' in r]
     images = [r for r in valid if r.get('kind') != 'video']
@@ -571,7 +616,7 @@ def print_report(results, api_remaining):
             best = webp if webp is not None else r['compressed_size']
             rows.append([
                 r['file'], _dim_str(r), format_size(r['original_size']),
-                format_size(r['compressed_size']),
+                format_size(r['compressed_size']) + ('*' if r.get('kept_original') else ''),
                 format_size(webp) if webp is not None else '—',
                 savings(r, [best]),
             ])
@@ -584,15 +629,21 @@ def print_report(results, api_remaining):
         for r in videos:
             webm = r.get('webm_size')
             mp4_str = format_size(r['compressed_size']) + ('*' if r.get('kept_original') else '')
+            encode = f"CRF {r['crf']}, {r['preset']}" + (', no audio' if r.get('audio_removed') else '')
             rows.append([
-                r['file'], _dim_str(r), format_duration(r['duration']),
+                r['file'], _dim_str(r), format_duration(r['duration']), encode,
                 format_size(r['original_size']), mp4_str,
                 format_size(webm) if webm is not None else '—',
                 savings(r, [r['compressed_size'], webm]),
             ])
-        _print_table(['File', 'Dimensions', 'Duration', 'Original', 'MP4', 'WebM', 'Savings'], rows)
-        if any(r.get('kept_original') for r in videos):
-            print("* already well-compressed: re-encoding made it bigger, so the original was kept")
+        _print_table(['File', 'Dimensions', 'Duration', 'Encode', 'Original', 'MP4', 'WebM', 'Savings'], rows)
+        posters = [r for r in videos if r.get('poster_size') is not None]
+        if posters:
+            print('Posters: ' + ', '.join(
+                f"{Path(r['file']).stem}-poster.jpg ({format_size(r['poster_size'])})" for r in posters))
+
+    if any(r.get('kept_original') for r in valid):
+        print("* already well-compressed: re-encoding made it bigger, so the original was kept")
 
     if not valid and not errors:
         print("No files processed.")
@@ -603,11 +654,7 @@ def print_report(results, api_remaining):
         for r in errors:
             print(f"  ✗ {r['file']}: {r['error']}")
 
-    saved_mb = total_saved / (1024 * 1024)
-    msg = f"\nTotal saved: {saved_mb:.2f} MB"
-    if api_remaining is not None:
-        msg += f" | API compressions remaining: {api_remaining}/500"
-    print(msg)
+    print(f"\nTotal saved: {total_saved / (1024 * 1024):.2f} MB")
 
 
 def collect_files(path):
@@ -643,28 +690,27 @@ def collect_files(path):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Compress images via TinyPNG API and convert to WebP; compress videos locally with ffmpeg.',
+        description='Compress images and convert them to WebP; compress videos with ffmpeg. Runs fully locally.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             'Examples:\n'
-            '  python compressor.py photo.png --api-key YOUR_KEY\n'
-            '  python compressor.py ./images/ --api-key YOUR_KEY\n'
-            '  python compressor.py ./images/ --api-key YOUR_KEY --output ./optimized/\n'
-            '  python compressor.py ./images/ --webp-only --quality 90\n'
-            '  python compressor.py ./images/ --api-key YOUR_KEY --in-place\n'
-            '  python compressor.py photo.png --resize 800x --api-key YOUR_KEY\n'
+            '  python compressor.py photo.png\n'
+            '  python compressor.py ./images/ --output ./optimized/\n'
+            '  python compressor.py ./images/ --quality 90\n'
+            '  python compressor.py ./images/ --in-place\n'
+            '  python compressor.py photo.png --resize 800x\n'
             '  python compressor.py photo.png --crop 16:9 --resize-mode cover\n'
             '  python compressor.py clip.mov --resize 1280x --strip-audio --webm\n'
+            '  python compressor.py hero.mov --hero\n'
+            '  python compressor.py hero.mov --hero --video-crf 34\n'
         ),
     )
     parser.add_argument('input', help='Image/video file or folder path')
-    parser.add_argument('--api-key', help='TinyPNG API key (or set TINYPNG_API_KEY env var)')
     parser.add_argument('--output', default='./output/', help='Output folder (default: ./output/)')
-    parser.add_argument('--quality', type=int, default=85, help='WebP quality 1-100 (default: 85)')
-    parser.add_argument('--webp-only', action='store_true', help='Skip TinyPNG, only convert to WebP')
+    parser.add_argument('--quality', type=int, default=85, help='JPEG/WebP quality 1-100 (default: 85)')
     parser.add_argument('--in-place', action='store_true', help='Overwrite original files')
     parser.add_argument('--no-webp', action='store_true', help='Skip WebP conversion')
-    parser.add_argument('--workers', type=int, default=5, help='Parallel threads, max 5 (default: 5)')
+    parser.add_argument('--workers', type=int, default=5, help='Parallel threads for images (default: 5)')
     parser.add_argument('--crop', help="Crop box 'X,Y,W,H' (pixels) or 'W:H' (aspect ratio, centered)")
     parser.add_argument('--resize', help="Resize target: 'WxH', 'Wx', 'xH' or 'NN%%'")
     parser.add_argument('--resize-mode', choices=sorted(RESIZE_MODES), default='fit',
@@ -673,18 +719,29 @@ def main():
                         help='Anchor for aspect-ratio crop and cover resize (default: center)')
     parser.add_argument('--allow-upscale', action='store_true',
                         help='Allow --resize to enlarge images past their original size')
-    parser.add_argument('--video-crf', type=int, default=video.DEFAULT_CRF,
-                        help=f'Video quality as H.264 CRF 0-51, lower is better (default: {video.DEFAULT_CRF})')
+    parser.add_argument('--video-crf', type=int,
+                        help='Video quality as H.264 CRF 0-51, lower is better: 22 high, '
+                             f'{video.DEFAULT_CRF} balanced (default), 30 small, 32 very small, '
+                             '34 web hero minimum (may band in gradients)')
+    parser.add_argument('--video-preset', choices=video.PRESETS,
+                        help=f'x264 preset for the MP4; slower presets give smaller files '
+                             f'but take several times longer (default: {video.DEFAULT_PRESET})')
     parser.add_argument('--webm', action='store_true',
                         help='Also generate a VP9 WebM version of each video (slower)')
     parser.add_argument('--strip-audio', action='store_true',
                         help='Remove the audio track from videos')
+    parser.add_argument('--poster', action='store_true',
+                        help='Also save a JPEG poster frame of each video as <name>-poster.jpg')
+    parser.add_argument('--hero', action='store_true',
+                        help=f'Web hero profile for videos: resize to 1920px wide, no audio, '
+                             f'CRF {HERO_CRF}, {HERO_PRESET} preset and a poster. '
+                             f'Explicit flags still win')
 
     args = parser.parse_args()
 
     if not 1 <= args.quality <= 100:
         parser.error('--quality must be between 1 and 100')
-    if not 0 <= args.video_crf <= 51:
+    if args.video_crf is not None and not 0 <= args.video_crf <= 51:
         parser.error('--video-crf must be between 0 and 51')
 
     geometry = None
@@ -702,11 +759,14 @@ def main():
             'allow_upscale': args.allow_upscale,
         }
 
-    workers = max(1, min(args.workers, 5))
-    api_key = args.api_key or os.environ.get('TINYPNG_API_KEY')
+    # store_true flags are False when absent, which here means "not chosen".
+    video_settings = resolve_video_settings(
+        hero=args.hero, crf=args.video_crf, preset=args.video_preset, geometry=geometry,
+        strip_audio=args.strip_audio or None, poster=args.poster or None,
+    )
 
+    workers = max(1, args.workers)
     images, videos = collect_files(args.input)
-    use_api = bool(images) and not args.webp_only
 
     if videos:
         if not video.ffmpeg_available():
@@ -720,36 +780,15 @@ def main():
             print(f"Error: this ffmpeg build lacks the encoder(s): {', '.join(missing)}")
             sys.exit(1)
 
-    if use_api and not api_key:
-        print(
-            'Error: TinyPNG API key required.\n'
-            '  --api-key YOUR_KEY   or   export TINYPNG_API_KEY=YOUR_KEY\n'
-            '  Get your free key at: https://tinypng.com/developers'
-        )
-        sys.exit(1)
-
-    if use_api:
-        tinify.key = api_key
-        try:
-            tinify.validate()
-        except tinify.AccountError as e:
-            print(f'Error: Invalid TinyPNG API key — {e}')
-            sys.exit(1)
-        except (tinify.ServerError, tinify.ConnectionError) as e:
-            print(f'Error: Cannot connect to TinyPNG API — {e}')
-            sys.exit(1)
-
     counts = [f'{len(images)} image(s)'] if images else []
     if videos:
         counts.append(f'{len(videos)} video(s)')
     print(f"Processing {' and '.join(counts)}...\n")
 
-    api_limit_event = threading.Event()
-    abort_event = threading.Event()
     results = []
 
     # ffmpeg already uses every core, so videos encode one at a time in their
-    # own pool, alongside the (network-bound) image uploads.
+    # own pool, alongside the image pool.
     with ThreadPoolExecutor(max_workers=workers) as executor, \
             ThreadPoolExecutor(max_workers=1) as video_executor:
         futures = {
@@ -758,11 +797,8 @@ def main():
                 img,
                 args.output,
                 args.quality,
-                args.webp_only,
                 args.no_webp,
                 args.in_place,
-                api_limit_event,
-                abort_event,
                 geometry=geometry,
             ): img
             for img in images
@@ -773,11 +809,12 @@ def main():
                 vid,
                 args.output,
                 args.in_place,
-                args.video_crf,
+                video_settings['crf'],
                 args.webm,
-                args.strip_audio,
-                abort_event,
-                geometry=geometry,
+                video_settings['strip_audio'],
+                geometry=video_settings['geometry'],
+                preset=video_settings['preset'],
+                poster=video_settings['poster'],
             ): vid
             for vid in videos
         })
@@ -789,15 +826,7 @@ def main():
             except Exception as e:
                 result = {'file': img.name, 'error': str(e)}
 
-            if result is None:
-                continue
-
             results.append(result)
-
-            if result.get('fatal'):
-                safe_print(f'\nFatal error — {result["error"]}')
-                abort_event.set()
-                break
 
             if result.get('error'):
                 safe_print(f'  ✗ {img.name}: {result["error"]}')
@@ -806,12 +835,8 @@ def main():
             else:
                 safe_print(f'  ✓ {img.name}')
 
-    api_remaining = None
-    if use_api and tinify.compression_count is not None:
-        api_remaining = 500 - tinify.compression_count
-
     print()
-    print_report(results, api_remaining)
+    print_report(results)
 
 
 if __name__ == '__main__':
