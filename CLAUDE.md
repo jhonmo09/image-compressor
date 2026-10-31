@@ -2,7 +2,7 @@
 
 ## Goal
 
-Python CLI and web tool that compresses PNG, JPEG and WebP images using the TinyPNG API and converts them to WebP, reporting the space savings obtained.
+Python CLI and web tool that compresses PNG, JPEG and WebP images using the TinyPNG API and converts them to WebP, reporting the space savings obtained. The CLI also compresses videos locally with ffmpeg (phase 1: CLI only, web UI not yet).
 
 ---
 
@@ -16,6 +16,7 @@ Python CLI and web tool that compresses PNG, JPEG and WebP images using the Tiny
 - `argparse` (CLI)
 - `pathlib` (path handling)
 - `concurrent.futures` (parallel processing)
+- `ffmpeg` / `ffprobe` (system binaries, video compression only; called via `subprocess`)
 
 Install dependencies:
 
@@ -34,7 +35,8 @@ image-compressor/
 ├── requirements.txt
 ├── .env                 # API key (not committed)
 ├── .gitignore
-├── compressor.py        # CLI script
+├── compressor.py        # CLI script (image + video pipeline, report)
+├── video.py             # ffmpeg/ffprobe wrapper (probe, filter chain, encode)
 ├── app.py               # Flask web server
 ├── templates/
 │   └── index.html       # web UI (drag-and-drop interface)
@@ -94,6 +96,19 @@ Both `compressor.py` and `app.py` call `load_dotenv()` at startup so the `.env` 
 - An invalid crop/resize spec is a `GeometryError`: CLI argument parsing fails fast before any processing starts; a per-image geometry failure (e.g. a crop box entirely outside the image) skips that file with a warning and the batch continues
 - The crop/resize pass writes to a temp file, never straight to the destination — so `--in-place` stays safe if TinyPNG fails afterwards
 
+### 4b. Video compression (CLI only, local)
+
+- Inputs: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, mixed freely with images in the same folder
+- Runs locally with ffmpeg, no TinyPNG involved, so no API key is needed when the input only has videos
+- Output: H.264 MP4 (`libx264 -preset slow`, CRF `--video-crf`, default 26, `yuv420p`, `+faststart`, AAC 128k); with `--webm` also VP9 WebM (CRF = `--video-crf` + 8, Opus 96k)
+- `--strip-audio` drops the audio track
+- Geometry reuses `plan_geometry()` (shared with the Pillow path) translated to ffmpeg `crop`/`scale` filters by `video.build_filter()`; dimensions are measured after rotation metadata is applied, and the final size is rounded down to even numbers for 4:2:0
+- Videos run in their own single-worker pool (ffmpeg already uses all cores), concurrently with the image pool
+- If an `.mp4`/`.webm` source re-encodes bigger and nothing else was requested (no geometry, no audio actually stripped), the original bytes are kept for that output and flagged with `*` in the report
+- Encodes go to temp files and only replace their destination on success. With `--in-place`, a `.mp4` source is replaced; other formats get a `.mp4` beside them and the original is never deleted
+- `--quality`, `--webp-only` and `--no-webp` only affect images
+- If any video is in the input and ffmpeg/ffprobe (or a required encoder) is missing, fail fast before processing
+
 ### 5. Results report
 
 At the end, print a summary table with:
@@ -116,6 +131,8 @@ Expected output example:
 └─────────────┴────────────────────┴──────────┴────────────┴────────┴─────────┘
 Total saved: 1.03 MB | API compressions remaining: 487/500
 ```
+
+Videos are printed in a second table with `File | Dimensions | Duration | Original | MP4 | WebM | Savings`; savings use the smallest output. "Total saved" covers both tables.
 
 ### 6. CLI interface
 
@@ -162,6 +179,9 @@ python3 compressor.py photo.png --crop 16:9 --resize 400x400 --resize-mode cover
 | `--resize-mode`     | choice               | `fit`                         | `fit` (contain), `cover` (fill + crop excess), `exact` (force dims, may distort) |
 | `--crop-gravity`    | choice               | `center`                      | `center` / `top` / `bottom` / `left` / `right`                                 |
 | `--allow-upscale`   | flag                 | False                         | Allow `--resize` to enlarge past the original size (blocked by default)        |
+| `--video-crf`       | int                  | `26`                          | Video quality as H.264 CRF (0–51, lower is better); VP9 uses CRF + 8           |
+| `--webm`            | flag                 | False                         | Also generate a VP9 WebM version of each video                                 |
+| `--strip-audio`     | flag                 | False                         | Remove the audio track from videos                                             |
 
 ---
 
@@ -176,6 +196,8 @@ python3 compressor.py photo.png --crop 16:9 --resize 400x400 --resize-mode cover
 | Corrupt file                  | Skip with warning, continue                              |
 | Invalid `--crop`/`--resize` spec | Immediate error before any processing starts (CLI) or `400` response (web) |
 | Crop box entirely outside the image | Skip that file with a warning, continue with remaining files |
+| Videos in input but ffmpeg missing | Immediate error with install instructions |
+| Corrupt video / ffmpeg failure | Skip with warning, continue |
 
 ---
 

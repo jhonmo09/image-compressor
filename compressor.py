@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI image compressor using TinyPNG API and WebP conversion."""
+"""CLI image compressor using TinyPNG API and WebP conversion, plus local video compression."""
 
 import os
 import re
@@ -27,6 +27,8 @@ except ImportError:
     print("Error: 'Pillow' not installed. Run: pip install tinify pillow")
     sys.exit(1)
 
+import video
+
 SUPPORTED_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
 _print_lock = threading.Lock()
 
@@ -47,6 +49,13 @@ def format_size(n):
     if n >= 1024:
         return f"{n / 1024:.1f} KB"
     return f"{n} B"
+
+
+def format_duration(seconds):
+    seconds = int(round(seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
 def _dim_str(r):
@@ -157,6 +166,87 @@ def _clamp_box(x, y, w, h, img_w, img_h):
     return x, y, w, h
 
 
+def plan_geometry(width, height, crop=None, resize=None, mode='fit', gravity='center', allow_upscale=False):
+    """Plan crop then resize for a width x height source, without touching pixels.
+
+    `crop` and `resize` are parsed specs from parse_crop/parse_resize (or
+    None to skip that step). Returns a list of ('crop', (x, y, w, h)) and
+    ('resize', (w, h)) steps in order, so the same geometry can drive both
+    Pillow (images) and ffmpeg filters (videos). Raises GeometryError if the
+    crop box falls entirely outside the source.
+    """
+    steps = []
+    w, h = width, height
+
+    def add_crop(box):
+        nonlocal w, h
+        steps.append(('crop', box))
+        w, h = box[2], box[3]
+
+    def add_resize(target_w, target_h):
+        nonlocal w, h
+        steps.append(('resize', (target_w, target_h)))
+        w, h = target_w, target_h
+
+    if crop is not None:
+        if crop['type'] == 'aspect':
+            box = _crop_box_for_aspect(w, h, crop['ratio'], gravity)
+        else:
+            box = _clamp_box(crop['x'], crop['y'], crop['w'], crop['h'], w, h)
+            if box is None:
+                raise GeometryError('Crop box is outside the image bounds')
+        add_crop(box)
+
+    if resize is not None:
+        src_w, src_h = w, h
+
+        if resize['type'] == 'pct':
+            scale = resize['pct'] / 100.0
+            target_w = max(1, round(src_w * scale))
+            target_h = max(1, round(src_h * scale))
+            if not allow_upscale:
+                target_w = min(target_w, src_w)
+                target_h = min(target_h, src_h)
+            add_resize(target_w, target_h)
+
+        else:
+            rw, rh = resize['w'], resize['h']
+
+            if rw and not rh:
+                target_w = rw if allow_upscale else min(rw, src_w)
+                target_h = max(1, round(src_h * (target_w / src_w)))
+                add_resize(target_w, target_h)
+
+            elif rh and not rw:
+                target_h = rh if allow_upscale else min(rh, src_h)
+                target_w = max(1, round(src_w * (target_h / src_h)))
+                add_resize(target_w, target_h)
+
+            elif mode == 'exact':
+                target_w, target_h = rw, rh
+                if not allow_upscale:
+                    target_w, target_h = min(rw, src_w), min(rh, src_h)
+                add_resize(target_w, target_h)
+
+            elif mode == 'cover':
+                # Scale to fully cover the box, then center-crop the excess.
+                # Without upscale, the scale is capped at 1.0 — the result
+                # may then be smaller than the requested box on one side.
+                scale = max(rw / src_w, rh / src_h)
+                if not allow_upscale:
+                    scale = min(scale, 1.0)
+                add_resize(max(1, round(src_w * scale)), max(1, round(src_h * scale)))
+                add_crop(_crop_box_for_aspect(w, h, rw / rh, gravity))
+
+            else:  # fit: scale to fit within the box, aspect preserved
+                scale = min(rw / src_w, rh / src_h)
+                if not allow_upscale:
+                    scale = min(scale, 1.0)
+                add_resize(max(1, round(src_w * scale)), max(1, round(src_h * scale)))
+
+    return steps
+
+
 def apply_geometry(img, crop=None, resize=None, mode='fit', gravity='center', allow_upscale=False):
     """Apply crop then resize to a PIL Image, honoring EXIF orientation first.
 
@@ -166,69 +256,13 @@ def apply_geometry(img, crop=None, resize=None, mode='fit', gravity='center', al
     """
     img = ImageOps.exif_transpose(img)
 
-    if crop is not None:
-        w, h = img.size
-        if crop['type'] == 'aspect':
-            box = _crop_box_for_aspect(w, h, crop['ratio'], gravity)
+    for op, args in plan_geometry(img.width, img.height, crop=crop, resize=resize, mode=mode,
+                                  gravity=gravity, allow_upscale=allow_upscale):
+        if op == 'crop':
+            x, y, cw, ch = args
+            img = img.crop((x, y, x + cw, y + ch))
         else:
-            box = _clamp_box(crop['x'], crop['y'], crop['w'], crop['h'], w, h)
-            if box is None:
-                raise GeometryError('Crop box is outside the image bounds')
-        x, y, cw, ch = box
-        img = img.crop((x, y, x + cw, y + ch))
-
-    if resize is not None:
-        src_w, src_h = img.size
-
-        if resize['type'] == 'pct':
-            scale = resize['pct'] / 100.0
-            target_w = max(1, round(src_w * scale))
-            target_h = max(1, round(src_h * scale))
-            if not allow_upscale:
-                target_w = min(target_w, src_w)
-                target_h = min(target_h, src_h)
-            img = img.resize((target_w, target_h), Image.LANCZOS)
-
-        else:
-            w, h = resize['w'], resize['h']
-
-            if w and not h:
-                target_w = w if allow_upscale else min(w, src_w)
-                target_h = max(1, round(src_h * (target_w / src_w)))
-                img = img.resize((target_w, target_h), Image.LANCZOS)
-
-            elif h and not w:
-                target_h = h if allow_upscale else min(h, src_h)
-                target_w = max(1, round(src_w * (target_h / src_h)))
-                img = img.resize((target_w, target_h), Image.LANCZOS)
-
-            elif mode == 'exact':
-                target_w, target_h = w, h
-                if not allow_upscale:
-                    target_w, target_h = min(w, src_w), min(h, src_h)
-                img = img.resize((target_w, target_h), Image.LANCZOS)
-
-            elif mode == 'cover':
-                # Scale to fully cover the box, then center-crop the excess.
-                # Without upscale, the scale is capped at 1.0 — the result
-                # may then be smaller than the requested box on one side.
-                scale = max(w / src_w, h / src_h)
-                if not allow_upscale:
-                    scale = min(scale, 1.0)
-                scaled_w = max(1, round(src_w * scale))
-                scaled_h = max(1, round(src_h * scale))
-                img = img.resize((scaled_w, scaled_h), Image.LANCZOS)
-                box = _crop_box_for_aspect(img.width, img.height, w / h, gravity)
-                x, y, cw, ch = box
-                img = img.crop((x, y, x + cw, y + ch))
-
-            else:  # fit: scale to fit within the box, aspect preserved
-                scale = min(w / src_w, h / src_h)
-                if not allow_upscale:
-                    scale = min(scale, 1.0)
-                target_w = max(1, round(src_w * scale))
-                target_h = max(1, round(src_h * scale))
-                img = img.resize((target_w, target_h), Image.LANCZOS)
+            img = img.resize(args, Image.LANCZOS)
 
     return img
 
@@ -411,58 +445,157 @@ def process_image(img_path, output_dir, quality, webp_only, no_webp, in_place,
             geometry_tmp.unlink(missing_ok=True)
 
 
+def _temp_beside(path):
+    fd, tmp_name = tempfile.mkstemp(suffix=path.suffix, dir=str(path.parent))
+    os.close(fd)
+    return Path(tmp_name)
+
+
+def process_video(video_path, output_dir, in_place, crf, webm, strip_audio,
+                  abort_event, geometry=None):
+    """Compress a video locally with ffmpeg to MP4 (and optionally WebM).
+
+    The output is always .mp4/.webm, so with --in-place a .mov source gets
+    a .mp4 next to it and the original is left alone. Both encodes go to
+    temp files first and only replace their destinations once they succeed.
+    """
+    if abort_event.is_set():
+        return None
+
+    video_path = Path(video_path)
+    try:
+        original_size = video_path.stat().st_size
+        info = video.probe(video_path)
+    except (OSError, video.VideoError) as e:
+        return {'file': video_path.name, 'error': str(e)}
+
+    width, height = info['width'], info['height']
+    try:
+        steps = plan_geometry(width, height, **geometry) if geometry else []
+        vf, (out_width, out_height) = video.build_filter(steps, width, height)
+    except (GeometryError, video.VideoError) as e:
+        return {'file': video_path.name, 'error': f'Crop/resize failed: {e}'}
+
+    out_dir = video_path.parent if in_place else Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    targets = [('mp4', out_dir / video_path.with_suffix('.mp4').name)]
+    if webm:
+        targets.append(('webm', out_dir / video_path.with_suffix('.webm').name))
+
+    # Re-encoding an already well-compressed file can make it bigger. When
+    # nothing else was asked of it (no geometry, audio kept), keep the
+    # original bytes for the output that shares its format.
+    untouched = vf is None and not (strip_audio and info['has_audio'])
+    src_fmt = {'.mp4': 'mp4', '.m4v': 'mp4', '.webm': 'webm'}.get(video_path.suffix.lower())
+
+    safe_print(f"  … encoding {video_path.name} ({format_duration(info['duration'])})")
+    started = time.monotonic()
+    temps = {}
+    sizes = {}
+    kept_original = False
+    try:
+        for fmt, dst in targets:
+            temps[fmt] = _temp_beside(dst)
+            video.encode(video_path, temps[fmt], fmt, crf, vf=vf, strip_audio=strip_audio)
+            sizes[fmt] = temps[fmt].stat().st_size
+            if untouched and fmt == src_fmt and sizes[fmt] >= original_size:
+                shutil.copy(str(video_path), str(temps[fmt]))
+                sizes[fmt] = original_size
+                kept_original = True
+
+        for fmt, dst in targets:
+            os.replace(str(temps.pop(fmt)), str(dst))
+    except (OSError, video.VideoError) as e:
+        return {'file': video_path.name, 'error': f'Video encode failed: {e}'}
+    finally:
+        for tmp in temps.values():
+            tmp.unlink(missing_ok=True)
+
+    return {
+        'file': video_path.name,
+        'kind': 'video',
+        'width': width,
+        'height': height,
+        'out_width': out_width,
+        'out_height': out_height,
+        'duration': info['duration'],
+        'original_size': original_size,
+        'compressed_size': sizes['mp4'],
+        'webm_size': sizes.get('webm'),
+        'kept_original': kept_original,
+        'elapsed': time.monotonic() - started,
+    }
+
+
+def _print_table(headers, rows):
+    """Print a box-drawn table; the first column is left-aligned, the rest right-aligned."""
+    H, V = '─', '│'
+    widths = [max(len(h), max(len(row[i]) for row in rows)) for i, h in enumerate(headers)]
+
+    def hline(l, m, r):
+        return l + m.join(H * (w + 2) for w in widths) + r
+
+    def line(cells):
+        padded = [f"{c:<{widths[0]}}" if i == 0 else f"{c:>{widths[i]}}" for i, c in enumerate(cells)]
+        return f"{V} " + f" {V} ".join(padded) + f" {V}"
+
+    print(hline('┌', '┬', '┐'))
+    print(line(headers))
+    print(hline('├', '┼', '┤'))
+    for row in rows:
+        print(line(row))
+    print(hline('└', '┴', '┘'))
+
+
 def print_report(results, api_remaining):
     valid = [r for r in results if r and 'original_size' in r]
     errors = [r for r in results if r and 'error' in r]
+    images = [r for r in valid if r.get('kind') != 'video']
+    videos = [r for r in valid if r.get('kind') == 'video']
 
-    total_orig = 0
     total_saved = 0
 
-    if valid:
-        H, V = '─', '│'
-        TL, TM, TR = '┌', '┬', '┐'
-        ML, MM, MR = '├', '┼', '┤'
-        BL, BM, BR = '└', '┴', '┘'
+    def savings(r, outputs):
+        nonlocal total_saved
+        orig = r['original_size']
+        best = min(o for o in outputs if o is not None)
+        total_saved += orig - best
+        pct = (1 - best / orig) * 100 if orig > 0 else 0
+        return f"{pct:.1f}%"
 
-        W_FILE = max(len('File'), max(len(r['file']) for r in valid))
-        W_DIM  = max(len('Dimensions'), max(len(_dim_str(r)) for r in valid))
-        W_ORIG = max(len('Original'), max(len(format_size(r['original_size'])) for r in valid))
-        W_COMP = max(len('Compressed'), max(len(format_size(r['compressed_size'])) for r in valid))
-        W_WEBP = max(
-            len('WebP'),
-            max(len(format_size(r['webp_size'])) if r.get('webp_size') else 1 for r in valid),
-        )
-        W_SAVE = max(len('Savings'), len('100.0%'))
-
-        def hline(l, m, r):
-            segs = [H * (W_FILE + 2), H * (W_DIM + 2), H * (W_ORIG + 2), H * (W_COMP + 2),
-                    H * (W_WEBP + 2), H * (W_SAVE + 2)]
-            return l + m.join(segs) + r
-
-        print(hline(TL, TM, TR))
-        print(f"{V} {'File':<{W_FILE}} {V} {'Dimensions':>{W_DIM}} {V} {'Original':>{W_ORIG}} {V} "
-              f"{'Compressed':>{W_COMP}} {V} {'WebP':>{W_WEBP}} {V} {'Savings':>{W_SAVE}} {V}")
-        print(hline(ML, MM, MR))
-
-        for r in valid:
-            orig = r['original_size']
-            comp = r['compressed_size']
+    if images:
+        rows = []
+        for r in images:
             webp = r.get('webp_size')
-            best = webp if webp is not None else comp
-            pct = (1 - best / orig) * 100 if orig > 0 else 0
-            total_orig += orig
-            total_saved += orig - best
+            # Smallest output is WebP when generated, otherwise the compressed file.
+            best = webp if webp is not None else r['compressed_size']
+            rows.append([
+                r['file'], _dim_str(r), format_size(r['original_size']),
+                format_size(r['compressed_size']),
+                format_size(webp) if webp is not None else '—',
+                savings(r, [best]),
+            ])
+        _print_table(['File', 'Dimensions', 'Original', 'Compressed', 'WebP', 'Savings'], rows)
 
-            dims     = _dim_str(r)
-            webp_str = format_size(webp) if webp is not None else '—'
-            pct_str  = f"{pct:.1f}%"
-            print(f"{V} {r['file']:<{W_FILE}} {V} {dims:>{W_DIM}} {V} {format_size(orig):>{W_ORIG}} {V} "
-                  f"{format_size(comp):>{W_COMP}} {V} {webp_str:>{W_WEBP}} {V} {pct_str:>{W_SAVE}} {V}")
-
-        print(hline(BL, BM, BR))
+    if videos:
+        if images:
+            print()
+        rows = []
+        for r in videos:
+            webm = r.get('webm_size')
+            mp4_str = format_size(r['compressed_size']) + ('*' if r.get('kept_original') else '')
+            rows.append([
+                r['file'], _dim_str(r), format_duration(r['duration']),
+                format_size(r['original_size']), mp4_str,
+                format_size(webm) if webm is not None else '—',
+                savings(r, [r['compressed_size'], webm]),
+            ])
+        _print_table(['File', 'Dimensions', 'Duration', 'Original', 'MP4', 'WebM', 'Savings'], rows)
+        if any(r.get('kept_original') for r in videos):
+            print("* already well-compressed: re-encoding made it bigger, so the original was kept")
 
     if not valid and not errors:
-        print("No images processed.")
+        print("No files processed.")
         return
 
     if errors:
@@ -477,33 +610,40 @@ def print_report(results, api_remaining):
     print(msg)
 
 
-def collect_images(path):
+def collect_files(path):
+    """Return (images, videos) found at path, a single file or a folder."""
     p = Path(path)
     if not p.exists():
         print(f"Error: '{path}' not found.")
         sys.exit(1)
     if p.is_file():
-        if p.suffix.lower() not in SUPPORTED_EXTENSIONS:
-            print(f"Error: '{p.name}' is not a supported format (PNG/JPEG/WebP).")
-            sys.exit(1)
-        return [p]
-    images = []
+        suffix = p.suffix.lower()
+        if suffix in SUPPORTED_EXTENSIONS:
+            return [p], []
+        if suffix in video.VIDEO_EXTENSIONS:
+            return [], [p]
+        print(f"Error: '{p.name}' is not a supported format (PNG/JPEG/WebP or MP4/MOV/WebM/MKV).")
+        sys.exit(1)
+    images, videos = [], []
     for f in sorted(p.iterdir()):
         if not f.is_file():
             continue
-        if f.suffix.lower() in SUPPORTED_EXTENSIONS:
+        suffix = f.suffix.lower()
+        if suffix in SUPPORTED_EXTENSIONS:
             images.append(f)
+        elif suffix in video.VIDEO_EXTENSIONS:
+            videos.append(f)
         else:
-            print(f"  Skipping '{f.name}' (not PNG/JPEG/WebP)")
-    if not images:
-        print(f"No PNG/JPEG/WebP images found in '{path}'.")
+            print(f"  Skipping '{f.name}' (not a supported image or video)")
+    if not images and not videos:
+        print(f"No images or videos found in '{path}'.")
         sys.exit(0)
-    return images
+    return images, videos
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Compress images via TinyPNG API and convert to WebP.',
+        description='Compress images via TinyPNG API and convert to WebP; compress videos locally with ffmpeg.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             'Examples:\n'
@@ -514,9 +654,10 @@ def main():
             '  python compressor.py ./images/ --api-key YOUR_KEY --in-place\n'
             '  python compressor.py photo.png --resize 800x --api-key YOUR_KEY\n'
             '  python compressor.py photo.png --crop 16:9 --resize-mode cover\n'
+            '  python compressor.py clip.mov --resize 1280x --strip-audio --webm\n'
         ),
     )
-    parser.add_argument('input', help='Image file or folder path')
+    parser.add_argument('input', help='Image/video file or folder path')
     parser.add_argument('--api-key', help='TinyPNG API key (or set TINYPNG_API_KEY env var)')
     parser.add_argument('--output', default='./output/', help='Output folder (default: ./output/)')
     parser.add_argument('--quality', type=int, default=85, help='WebP quality 1-100 (default: 85)')
@@ -532,11 +673,19 @@ def main():
                         help='Anchor for aspect-ratio crop and cover resize (default: center)')
     parser.add_argument('--allow-upscale', action='store_true',
                         help='Allow --resize to enlarge images past their original size')
+    parser.add_argument('--video-crf', type=int, default=video.DEFAULT_CRF,
+                        help=f'Video quality as H.264 CRF 0-51, lower is better (default: {video.DEFAULT_CRF})')
+    parser.add_argument('--webm', action='store_true',
+                        help='Also generate a VP9 WebM version of each video (slower)')
+    parser.add_argument('--strip-audio', action='store_true',
+                        help='Remove the audio track from videos')
 
     args = parser.parse_args()
 
     if not 1 <= args.quality <= 100:
         parser.error('--quality must be between 1 and 100')
+    if not 0 <= args.video_crf <= 51:
+        parser.error('--video-crf must be between 0 and 51')
 
     geometry = None
     if args.crop or args.resize:
@@ -556,7 +705,22 @@ def main():
     workers = max(1, min(args.workers, 5))
     api_key = args.api_key or os.environ.get('TINYPNG_API_KEY')
 
-    if not args.webp_only and not api_key:
+    images, videos = collect_files(args.input)
+    use_api = bool(images) and not args.webp_only
+
+    if videos:
+        if not video.ffmpeg_available():
+            print(
+                'Error: ffmpeg is required for video compression.\n'
+                '  macOS: brew install ffmpeg   |   https://ffmpeg.org/download.html'
+            )
+            sys.exit(1)
+        missing = video.missing_encoders(['mp4', 'webm'] if args.webm else ['mp4'])
+        if missing:
+            print(f"Error: this ffmpeg build lacks the encoder(s): {', '.join(missing)}")
+            sys.exit(1)
+
+    if use_api and not api_key:
         print(
             'Error: TinyPNG API key required.\n'
             '  --api-key YOUR_KEY   or   export TINYPNG_API_KEY=YOUR_KEY\n'
@@ -564,7 +728,7 @@ def main():
         )
         sys.exit(1)
 
-    if not args.webp_only:
+    if use_api:
         tinify.key = api_key
         try:
             tinify.validate()
@@ -575,14 +739,19 @@ def main():
             print(f'Error: Cannot connect to TinyPNG API — {e}')
             sys.exit(1)
 
-    images = collect_images(args.input)
-    print(f'Processing {len(images)} image(s)...\n')
+    counts = [f'{len(images)} image(s)'] if images else []
+    if videos:
+        counts.append(f'{len(videos)} video(s)')
+    print(f"Processing {' and '.join(counts)}...\n")
 
     api_limit_event = threading.Event()
     abort_event = threading.Event()
     results = []
 
-    with ThreadPoolExecutor(max_workers=workers) as executor:
+    # ffmpeg already uses every core, so videos encode one at a time in their
+    # own pool, alongside the (network-bound) image uploads.
+    with ThreadPoolExecutor(max_workers=workers) as executor, \
+            ThreadPoolExecutor(max_workers=1) as video_executor:
         futures = {
             executor.submit(
                 process_image,
@@ -598,6 +767,20 @@ def main():
             ): img
             for img in images
         }
+        futures.update({
+            video_executor.submit(
+                process_video,
+                vid,
+                args.output,
+                args.in_place,
+                args.video_crf,
+                args.webm,
+                args.strip_audio,
+                abort_event,
+                geometry=geometry,
+            ): vid
+            for vid in videos
+        })
 
         for future in as_completed(futures):
             img = futures[future]
@@ -618,11 +801,13 @@ def main():
 
             if result.get('error'):
                 safe_print(f'  ✗ {img.name}: {result["error"]}')
+            elif 'elapsed' in result:
+                safe_print(f'  ✓ {img.name} ({result["elapsed"]:.0f}s)')
             else:
                 safe_print(f'  ✓ {img.name}')
 
     api_remaining = None
-    if not args.webp_only and tinify.compression_count is not None:
+    if use_api and tinify.compression_count is not None:
         api_remaining = 500 - tinify.compression_count
 
     print()

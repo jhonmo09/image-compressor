@@ -1,6 +1,6 @@
 # Image Compressor
 
-CLI and web tool that compresses PNG/JPEG/WebP images using the TinyPNG API and converts them to WebP, reporting storage savings.
+CLI and web tool that compresses PNG/JPEG/WebP images using the TinyPNG API and converts them to WebP, reporting storage savings. The CLI can also compress videos locally with ffmpeg.
 
 ## Installation
 
@@ -8,6 +8,13 @@ CLI and web tool that compresses PNG/JPEG/WebP images using the TinyPNG API and 
 python3 -m venv .venv
 source .venv/bin/activate
 pip3 install -r requirements.txt
+```
+
+Video compression (CLI only) also needs **ffmpeg** on your PATH:
+
+```bash
+brew install ffmpeg        # macOS
+sudo apt install ffmpeg    # Debian/Ubuntu
 ```
 
 ## Getting a TinyPNG API Key
@@ -107,6 +114,28 @@ python3 compressor.py photo.png --crop 10,20,800,450 --resize 400x400 --resize-m
 
 Crop and resize run locally with Pillow *before* TinyPNG compresses the result, so they work with `--webp-only` too (no API key needed) and reduce the bytes uploaded to the API. See [CLI Arguments](#cli-arguments) below for all the geometry flags.
 
+### Compress videos
+
+Videos (`.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`) are compressed locally with ffmpeg to H.264 MP4, no API key needed. They can be mixed with images in the same folder.
+
+```bash
+# Compress a video to MP4
+python3 compressor.py clip.mov
+
+# Max width 1280px, no audio (background/hero videos), plus a VP9 WebM
+python3 compressor.py clip.mov --resize 1280x --strip-audio --webm
+
+# Higher quality (lower CRF = better quality, bigger file)
+python3 compressor.py ./videos/ --video-crf 22
+```
+
+- `--crop`, `--resize` and the other geometry flags work on videos too. Phone videos stored with a rotation flag are measured in their upright orientation, like EXIF on photos.
+- Output dimensions are rounded down to even numbers (required by H.264/VP9 4:2:0).
+- Videos encode one at a time (ffmpeg already uses every core), in parallel with image uploads.
+- If re-encoding an `.mp4`/`.webm` makes it bigger and no crop/resize/audio strip was asked for, the original is kept and marked with `*` in the report.
+- With `--in-place`, a `.mp4` source is replaced; any other format (e.g. `.mov`) gets a `.mp4` written next to it and the original is left untouched.
+- `--quality`, `--webp-only` and `--no-webp` only affect images.
+
 ## CLI Arguments
 
 | Argument | Type | Default | Description |
@@ -124,6 +153,9 @@ Crop and resize run locally with Pillow *before* TinyPNG compresses the result, 
 | `--resize-mode` | choice | `fit` | `fit` (contain, keeps aspect), `cover` (fill and crop excess), `exact` (force dimensions, may distort) |
 | `--crop-gravity` | choice | `center` | `center`, `top`, `bottom`, `left`, `right` — anchor for aspect-ratio crop and `cover` resize |
 | `--allow-upscale` | flag | False | Allow `--resize` to enlarge images past their original size (off by default) |
+| `--video-crf` | int | `26` | Video quality as H.264 CRF (0–51, lower is better). WebM uses the VP9 equivalent (+8) |
+| `--webm` | flag | False | Also generate a VP9 WebM version of each video (slower to encode) |
+| `--strip-audio` | flag | False | Remove the audio track from videos |
 
 **Notes:**
 - Crop always runs before resize.
@@ -153,6 +185,8 @@ Total saved: 1.03 MB | API compressions remaining: 498/500
 
 The "Dimensions" column shows `before → after` only when `--crop`/`--resize` changed the image size.
 
+Videos get their own table with Duration, MP4 and WebM columns instead of Compressed/WebP. "Total saved" covers both tables.
+
 Savings are calculated against the original size using the smallest output (WebP when generated, otherwise compressed) — a resize's byte savings count toward the total too.
 
 **Note on WebP inputs:** if a source file is already `.webp`, TinyPNG's compression *is* the final WebP output — there's no separate Pillow conversion pass, so the "Compressed" and "WebP" columns report the same file/size.
@@ -180,12 +214,14 @@ With `--in-place`:
 | Corrupted file | Skip with notice, continue processing |
 | Invalid `--crop`/`--resize` spec | Immediate error before any processing starts |
 | Crop box entirely outside the image | Skip that file with notice, continue processing |
+| Videos in the input but ffmpeg not installed | Immediate error with install instructions |
+| Corrupt video / ffmpeg encode failure | Skip with notice, continue processing |
 
 ## Running Tests
 
-The crop/resize geometry logic has a pytest suite that needs no API key or network access:
+The crop/resize geometry and video pipeline have a pytest suite that needs no API key or network access (the end-to-end video tests are skipped if ffmpeg isn't installed):
 
 ```bash
 pip3 install pytest
-python3 -m pytest tests/test_geometry.py -v
+python3 -m pytest tests/ -v
 ```
